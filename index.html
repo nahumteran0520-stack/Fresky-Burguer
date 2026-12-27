@@ -1,3 +1,4 @@
+TML
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -47,6 +48,21 @@
 
     .container { padding: 12px; max-width: 900px; margin: 0 auto; }
     .hidden { display: none !important; }
+
+    /* Modo Kiosko / Cocina */
+    body.kiosk-mode header,
+    body.kiosk-mode .tabs,
+    body.kiosk-mode #linkKiosk { display: none !important; }
+    body.kiosk-mode { padding-bottom: 24px; background: #101820; color: #f1f5f9; }
+    body.kiosk-mode .container { max-width: 1280px; }
+    body.kiosk-mode .btn-outline { background: #1e293b; color: #f8fafc; border-color: #334155; }
+    body.kiosk-mode .order-card { background: #1e293b; color: #f8fafc; box-shadow: 0 4px 12px rgba(0,0,0,0.35); }
+    body.kiosk-mode .ticket-badge { color: #fde047; font-size: 24px; }
+    body.kiosk-mode .order-items { font-size: 17px; }
+    body.kiosk-mode #ordersList {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px;
+    }
+    body.kiosk-mode .order-card { margin-bottom: 0; }
 
     .grid-menu {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px;
@@ -131,6 +147,12 @@
     .btn-done { background: var(--dark); }
     .status-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
+    .kitchen-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 8px; margin-bottom: 12px;
+    }
+    .kitchen-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
     /* Cierre */
     .closing-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
     .closing-controls input[type="date"] { flex: 1; min-width: 150px; margin-bottom: 0; }
@@ -160,7 +182,7 @@
       padding: 16px; z-index: 50;
     }
     .modal-card {
-      width: 100%; max-width: 420px; background: var(--card);
+      width: 100%; max-width: 420px; background: var(--card); color: #222;
       border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.25);
     }
     .modal-title { margin: 0 0 4px; font-size: 18px; color: var(--dark); }
@@ -214,11 +236,15 @@
     </div>
   </section>
 
-  <!-- COCINA / COLA -->
+  <!-- COCINA / KIOSKO -->
   <section id="viewCocina" class="hidden">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+    <div class="kitchen-bar">
       <small id="syncInfo" style="color:var(--muted);">Actualizando automáticamente...</small>
-      <button type="button" id="btnReloadOrders" class="btn-outline" style="padding:6px 12px;">↻ Actualizar</button>
+      <div class="kitchen-actions">
+        <button type="button" id="btnToggleSound" class="btn-outline" style="padding:6px 10px; font-size:12px;">🔕 Sonido OFF</button>
+        <a id="linkKiosk" href="?vista=cocina" target="_blank" class="btn-outline" style="padding:6px 10px; font-size:12px; text-decoration:none;">🖥️ Pantalla Kiosko</a>
+        <button type="button" id="btnReloadOrders" class="btn-outline" style="padding:6px 12px; font-size:12px;">↻ Actualizar</button>
+      </div>
     </div>
     <div id="ordersList"></div>
   </section>
@@ -281,6 +307,10 @@
   let menu = [...DEFAULT_MENU];
   let cart = [];
   let orders = [];
+  let knownOrderIds = new Set();
+  let firstOrdersLoad = true;
+  let soundEnabled = false;
+  let audioCtx = null;
   let localTicketCounter = 1;
   let lastClosingReport = null;
   let lastClosingText = '';
@@ -299,7 +329,45 @@
     return `${y}-${m}-${d}`;
   }
 
+  function playAlertSound() {
+    if (!soundEnabled) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1174.66, now + 0.12);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } catch (_) {}
+  }
+
+  function toggleSound() {
+    soundEnabled = !soundEnabled;
+    const btn = document.getElementById('btnToggleSound');
+    btn.textContent = soundEnabled ? '🔔 Sonido ON' : '🔕 Sonido OFF';
+    if (soundEnabled) playAlertSound();
+  }
+
   function init() {
+    const params = new URLSearchParams(window.location.search);
+    const isKiosk = params.get('vista') === 'cocina' || window.location.hash === '#cocina';
+
+    if (isKiosk) {
+      document.body.classList.add('kiosk-mode');
+      document.title = 'Kiosko Cocina - Fresky-Burguer';
+      document.getElementById('viewCaja').classList.add('hidden');
+      document.getElementById('viewCierre').classList.add('hidden');
+      document.getElementById('viewCocina').classList.remove('hidden');
+    }
+
     const cachedRate = localStorage.getItem('bcv_rate');
     if (cachedRate && Number(cachedRate) > 0) {
       document.getElementById('tasaInput').value = Number(cachedRate).toFixed(2);
@@ -312,7 +380,7 @@
     renderMenu();
     renderCart();
     renderOrders();
-    obtenerTasaBCV();
+    if (!isKiosk) obtenerTasaBCV();
 
     const cleanUrl = SCRIPT_URL.trim();
     if (cleanUrl) {
@@ -323,7 +391,7 @@
       if (saved) {
         try { orders = JSON.parse(saved) || []; } catch (_) { orders = []; }
       }
-      renderOrders();
+      applyOrdersList(orders);
       document.getElementById('syncInfo').textContent = 'Modo prueba local (sin SCRIPT_URL)';
     }
   }
@@ -336,6 +404,7 @@
     document.getElementById('tasaInput').addEventListener('input', renderCart);
     document.getElementById('btnRefreshRate').addEventListener('click', obtenerTasaBCV);
     document.getElementById('btnEnviar').addEventListener('click', enviarPedido);
+    document.getElementById('btnToggleSound').addEventListener('click', toggleSound);
     document.getElementById('btnReloadOrders').addEventListener('click', () => {
       const cleanUrl = SCRIPT_URL.trim();
       if (cleanUrl) cargarPedidos(cleanUrl);
@@ -387,6 +456,20 @@
       if (!btn) return;
       cambiarEstado(btn.dataset.id, btn.dataset.status);
     });
+  }
+
+  function applyOrdersList(list) {
+    const incoming = Array.isArray(list) ? list : [];
+    const incomingIds = new Set(incoming.map(o => String(o.id)));
+
+    if (!firstOrdersLoad) {
+      const hasNew = incoming.some(o => !knownOrderIds.has(String(o.id)));
+      if (hasNew) playAlertSound();
+    }
+    firstOrdersLoad = false;
+    knownOrderIds = incomingIds;
+    orders = incoming;
+    renderOrders();
   }
 
   async function obtenerTasaBCV() {
@@ -485,7 +568,6 @@
     const current = cart[editingCartIdx];
     current.nota = nota;
 
-    // Fusiona si ya existe otra fila idéntica con la misma nota
     const dupIdx = cart.findIndex((c, i) => i !== editingCartIdx && String(c.id) === String(current.id) && c.nota === nota);
     if (dupIdx !== -1) {
       cart[dupIdx].qty += current.qty;
@@ -568,7 +650,7 @@
           hora: new Date().toLocaleTimeString(), estado: 'Pendiente'
         });
         localStorage.setItem('demo_orders', JSON.stringify(orders));
-        renderOrders();
+        applyOrdersList(orders);
         alert(`✅ Pedido registrado (Local): Ticket ${ticket} (${cliente})`);
       }
       cart = [];
@@ -590,8 +672,7 @@
         menu = data.menu;
         renderMenu();
       }
-      orders = Array.isArray(data.orders) ? data.orders : [];
-      renderOrders();
+      applyOrdersList(data.orders);
     } catch (e) {
       console.error('Error cargando datos iniciales:', e);
     }
@@ -601,8 +682,7 @@
     try {
       const res = await fetch(url + '?action=getOrders', { cache: 'no-store' });
       const data = await res.json();
-      orders = Array.isArray(data) ? data : [];
-      renderOrders();
+      applyOrdersList(data);
       document.getElementById('syncInfo').textContent = 'Actualizado: ' + new Date().toLocaleTimeString();
     } catch (e) {
       console.error('Error cargando pedidos:', e);
@@ -628,6 +708,7 @@
       if (ord) ord.estado = nuevoEstado;
     }
     if (!cleanUrl) localStorage.setItem('demo_orders', JSON.stringify(orders));
+    knownOrderIds = new Set(orders.map(o => String(o.id)));
     renderOrders();
   }
 
