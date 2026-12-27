@@ -40,8 +40,8 @@
       position: sticky; top: 52px; z-index: 15;
     }
     .tab-btn {
-      flex: 1; padding: 12px; border: none; background: transparent;
-      font-weight: 700; font-size: 14px; color: var(--muted); cursor: pointer;
+      flex: 1; padding: 12px 6px; border: none; background: transparent;
+      font-weight: 700; font-size: 13px; color: var(--muted); cursor: pointer;
     }
     .tab-btn.active { color: var(--primary); border-bottom: 3px solid var(--primary); }
 
@@ -83,7 +83,7 @@
       border-radius: 6px; font-weight: bold; cursor: pointer;
     }
 
-    input[type="text"], select {
+    input[type="text"], input[type="date"], input[type="number"], select {
       width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
       font-size: 14px; margin-bottom: 10px;
     }
@@ -125,6 +125,28 @@
     .btn-ready { background: var(--ready); }
     .btn-done { background: var(--dark); }
     .status-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+    /* Cierre */
+    .closing-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    .closing-controls input[type="date"] { flex: 1; min-width: 150px; margin-bottom: 0; }
+    .btn-sec {
+      padding: 10px 14px; border-radius: 8px; border: none;
+      background: var(--dark); color: #fff; font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    .btn-outline {
+      padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: #fff; color: var(--dark); font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .kpi-card { background: #f8f9fa; padding: 10px; border-radius: 8px; text-align: center; border: 1px solid var(--border); }
+    .kpi-card small { color: var(--muted); display: block; font-size: 11px; }
+    .kpi-card div { font-size: 18px; font-weight: 900; color: var(--dark); margin-top: 2px; }
+    .expense-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 14px; }
+    .expense-row label { font-size: 12px; color: var(--muted); font-weight: 700; display: block; margin-bottom: 4px; }
+    .expense-row input { margin-bottom: 0; }
+    table.closing-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }
+    table.closing-table th, table.closing-table td { padding: 7px 6px; border-bottom: 1px solid var(--border); }
+    table.closing-table th { color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
@@ -133,7 +155,7 @@
   <h1>🍔 Fresky-Burguer</h1>
   <div class="rate-box">
     <span>Tasa Bs:</span>
-    <input type="number" id="tasaInput" step="0.01" value="60.00" />
+    <input type="number" id="tasaInput" step="0.01" value="60.00" style="width:84px; padding:4px 6px; margin:0;" />
     <button type="button" class="rate-btn" id="btnRefreshRate" title="Actualizar tasa BCV">BCV</button>
   </div>
 </header>
@@ -141,9 +163,11 @@
 <div class="tabs">
   <button type="button" class="tab-btn active" data-tab="caja">➕ Nuevo Pedido</button>
   <button type="button" class="tab-btn" data-tab="cocina">🔥 En Cola (<span id="badgeCount">0</span>)</button>
+  <button type="button" class="tab-btn" data-tab="cierre">📊 Cierre</button>
 </div>
 
 <div class="container">
+  <!-- CAJA -->
   <section id="viewCaja">
     <div class="panel" style="margin-top:0;">
       <h3>Notas rápidas antes de tocar el producto:</h3>
@@ -176,17 +200,43 @@
     </div>
   </section>
 
+  <!-- COCINA / COLA -->
   <section id="viewCocina" class="hidden">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <small id="syncInfo" style="color:var(--muted);">Actualizando automáticamente...</small>
-      <button type="button" id="btnReloadOrders" style="padding:6px 12px; border-radius:6px; border:1px solid var(--border); background:#fff;">↻ Actualizar</button>
+      <button type="button" id="btnReloadOrders" class="btn-outline" style="padding:6px 12px;">↻ Actualizar</button>
     </div>
     <div id="ordersList"></div>
+  </section>
+
+  <!-- CIERRE DE CAJA -->
+  <section id="viewCierre" class="hidden">
+    <div class="panel" style="margin-top:0;">
+      <div class="closing-controls">
+        <input type="date" id="closingDate" />
+        <button type="button" id="btnLoadClosing" class="btn-sec">Calcular Cierre</button>
+        <button type="button" id="btnCopyClosing" class="btn-outline">Copiar Resumen</button>
+      </div>
+
+      <div class="expense-row">
+        <div>
+          <label for="gastoUsd">Gastos / Vueltos (USD)</label>
+          <input type="number" id="gastoUsd" step="0.01" min="0" value="0" />
+        </div>
+        <div>
+          <label for="gastoBs">Gastos / Vueltos (Bs)</label>
+          <input type="number" id="gastoBs" step="0.01" min="0" value="0" />
+        </div>
+      </div>
+
+      <div id="closingSummary">
+        <small style="color:var(--muted);">Selecciona una fecha y pulsa Calcular Cierre.</small>
+      </div>
+    </div>
   </section>
 </div>
 
 <script>
-  // Pega aquí tu URL /exec de Google Apps Script (sin espacios ni saltos de línea)
   const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
 
   const DEFAULT_MENU = [
@@ -203,6 +253,8 @@
   let cart = [];
   let orders = [];
   let localTicketCounter = 1;
+  let lastClosingReport = null;
+  let lastClosingText = '';
 
   function escapeHtml(str) {
     return String(str ?? '').replace(/[&<>"']/g, m => ({
@@ -210,11 +262,22 @@
     }[m]));
   }
 
+  function todayStr() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   function init() {
     const cachedRate = localStorage.getItem('bcv_rate');
     if (cachedRate && Number(cachedRate) > 0) {
       document.getElementById('tasaInput').value = Number(cachedRate).toFixed(2);
     }
+
+    const dateInput = document.getElementById('closingDate');
+    if (dateInput && !dateInput.value) dateInput.value = todayStr();
 
     bindEvents();
     renderMods();
@@ -249,6 +312,15 @@
       const cleanUrl = SCRIPT_URL.trim();
       if (cleanUrl) cargarPedidos(cleanUrl);
       else renderOrders();
+    });
+
+    document.getElementById('btnLoadClosing').addEventListener('click', cargarCierreCaja);
+    document.getElementById('btnCopyClosing').addEventListener('click', copiarResumenCierre);
+    document.getElementById('gastoUsd').addEventListener('input', () => {
+      if (lastClosingReport) renderClosing(lastClosingReport);
+    });
+    document.getElementById('gastoBs').addEventListener('input', () => {
+      if (lastClosingReport) renderClosing(lastClosingReport);
     });
 
     document.getElementById('menuGrid').addEventListener('click', e => {
@@ -295,9 +367,7 @@
           renderCart();
           return;
         }
-      } catch (_) {
-        // Intenta el siguiente endpoint
-      }
+      } catch (_) {}
     }
     statusEl.textContent = 'No se pudo consultar BCV en línea; usando tasa manual/guardada.';
   }
@@ -394,6 +464,7 @@
       if (cleanUrl) {
         const res = await fetch(cleanUrl, {
           method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'createOrder', cliente, items: cart, totalUsd, totalBs, tasa, pago })
         });
         const data = await res.json();
@@ -403,6 +474,7 @@
         const ticket = '#' + String(localTicketCounter++).padStart(2, '0');
         orders.push({
           id: 'ORD-' + Date.now(), ticket, cliente,
+          fecha: todayStr(),
           items: JSON.parse(JSON.stringify(cart)), totalUsd, totalBs, tasa, pago,
           hora: new Date().toLocaleTimeString(), estado: 'Pendiente'
         });
@@ -423,7 +495,7 @@
 
   async function cargarDatosIniciales(url) {
     try {
-      const res = await fetch(url + '?action=getAll');
+      const res = await fetch(url + '?action=getAll', { cache: 'no-store' });
       const data = await res.json();
       if (Array.isArray(data.menu) && data.menu.length) {
         menu = data.menu;
@@ -438,7 +510,7 @@
 
   async function cargarPedidos(url) {
     try {
-      const res = await fetch(url + '?action=getOrders');
+      const res = await fetch(url + '?action=getOrders', { cache: 'no-store' });
       const data = await res.json();
       orders = Array.isArray(data) ? data : [];
       renderOrders();
@@ -454,6 +526,7 @@
       try {
         await fetch(cleanUrl, {
           method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'updateStatus', id, estado: nuevoEstado })
         });
       } catch (e) {
@@ -498,11 +571,151 @@
     `).join('');
   }
 
+  async function cargarCierreCaja() {
+    const dateVal = document.getElementById('closingDate').value || todayStr();
+    const container = document.getElementById('closingSummary');
+    container.innerHTML = '<small style="color:var(--muted);">Calculando cierre...</small>';
+
+    const cleanUrl = SCRIPT_URL.trim();
+    let report = null;
+
+    if (cleanUrl) {
+      try {
+        const res = await fetch(`${cleanUrl}?action=getClosing&date=${encodeURIComponent(dateVal)}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (data && typeof data.tickets === 'number') report = data;
+      } catch (e) {
+        console.error('Error en cierre remoto:', e);
+      }
+    }
+
+    if (!report) report = buildLocalClosing(dateVal);
+    lastClosingReport = report;
+    renderClosing(report);
+  }
+
+  function buildLocalClosing(dateVal) {
+    const filtered = orders.filter(o => !o.fecha || o.fecha === dateVal);
+    const byPayment = {};
+    const byProduct = {};
+    let totalUsd = 0;
+    let totalBs = 0;
+
+    filtered.forEach(o => {
+      const usd = Number(o.totalUsd || 0);
+      const bs = Number(o.totalBs || 0);
+      const pago = o.pago || 'Sin especificar';
+      totalUsd += usd;
+      totalBs += bs;
+
+      if (!byPayment[pago]) byPayment[pago] = { metodo: pago, count: 0, usd: 0, bs: 0 };
+      byPayment[pago].count++;
+      byPayment[pago].usd += usd;
+      byPayment[pago].bs += bs;
+
+      (o.items || []).forEach(i => {
+        const nombre = i.nombre || 'Producto';
+        const qty = Number(i.qty || 0);
+        if (!byProduct[nombre]) byProduct[nombre] = { nombre, qty: 0, usd: 0 };
+        byProduct[nombre].qty += qty;
+        byProduct[nombre].usd += qty * Number(i.precio || 0);
+      });
+    });
+
+    return {
+      date: dateVal,
+      tickets: filtered.length,
+      totalUsd: Number(totalUsd.toFixed(2)),
+      totalBs: Number(totalBs.toFixed(2)),
+      payments: Object.values(byPayment).sort((a, b) => b.usd - a.usd),
+      topProducts: Object.values(byProduct).sort((a, b) => b.qty - a.qty)
+    };
+  }
+
+  function renderClosing(r) {
+    const container = document.getElementById('closingSummary');
+    const gastoUsd = parseFloat(document.getElementById('gastoUsd').value) || 0;
+    const gastoBs = parseFloat(document.getElementById('gastoBs').value) || 0;
+    const netoUsd = Number(r.totalUsd || 0) - gastoUsd;
+    const netoBs = Number(r.totalBs || 0) - gastoBs;
+
+    const payRows = (r.payments || []).map(p =>
+      `<tr>
+        <td>${escapeHtml(p.metodo)}</td>
+        <td style="text-align:center;">${p.count}</td>
+        <td style="text-align:right;">$${Number(p.usd).toFixed(2)}</td>
+        <td style="text-align:right;">Bs ${Number(p.bs).toFixed(2)}</td>
+      </tr>`
+    ).join('') || '<tr><td colspan="4" style="color:var(--muted); text-align:center;">Sin ventas registradas</td></tr>';
+
+    const prodRows = (r.topProducts || []).map(p =>
+      `<li><strong>${p.qty}x</strong> ${escapeHtml(p.nombre)} — $${Number(p.usd).toFixed(2)}</li>`
+    ).join('') || '<li style="color:var(--muted);">Sin productos vendidos</li>';
+
+    container.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <small>Tickets</small>
+          <div>${r.tickets}</div>
+        </div>
+        <div class="kpi-card">
+          <small>Neto USD</small>
+          <div style="color:var(--ready);">$${netoUsd.toFixed(2)}</div>
+        </div>
+        <div class="kpi-card">
+          <small>Neto Bs</small>
+          <div>${netoBs.toFixed(2)}</div>
+        </div>
+      </div>
+
+      <h4 style="margin:0 0 6px;">Por método de pago</h4>
+      <table class="closing-table">
+        <thead>
+          <tr>
+            <th style="text-align:left;">Método</th>
+            <th>Ord.</th>
+            <th style="text-align:right;">USD</th>
+            <th style="text-align:right;">Bs</th>
+          </tr>
+        </thead>
+        <tbody>${payRows}</tbody>
+      </table>
+
+      <h4 style="margin:0 0 6px;">Productos más vendidos</h4>
+      <ul style="margin:0; padding-left:18px; font-size:14px;">${prodRows}</ul>
+    `;
+
+    const lines = [
+      `CIERRE FRESKY-BURGUER (${r.date})`,
+      `Tickets: ${r.tickets}`,
+      `Ventas: $${Number(r.totalUsd).toFixed(2)} | Bs ${Number(r.totalBs).toFixed(2)}`,
+      `Gastos/Vueltos: $${gastoUsd.toFixed(2)} | Bs ${gastoBs.toFixed(2)}`,
+      `Neto en caja: $${netoUsd.toFixed(2)} | Bs ${netoBs.toFixed(2)}`,
+      'Métodos de pago:',
+      ...(r.payments || []).map(p => `- ${p.metodo}: ${p.count} ord. ($${Number(p.usd).toFixed(2)} | Bs ${Number(p.bs).toFixed(2)})`),
+      'Top productos:',
+      ...(r.topProducts || []).map(p => `- ${p.qty}x ${p.nombre} ($${Number(p.usd).toFixed(2)})`)
+    ];
+    lastClosingText = lines.join('\n');
+  }
+
+  async function copiarResumenCierre() {
+    if (!lastClosingText) return alert('Primero calcula el cierre.');
+    try {
+      await navigator.clipboard.writeText(lastClosingText);
+      alert('✅ Resumen copiado al portapapeles.');
+    } catch (_) {
+      alert(lastClosingText);
+    }
+  }
+
   function switchTab(tab, btn) {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById('viewCaja').classList.toggle('hidden', tab !== 'caja');
     document.getElementById('viewCocina').classList.toggle('hidden', tab !== 'cocina');
+    document.getElementById('viewCierre').classList.toggle('hidden', tab !== 'cierre');
+    if (tab === 'cierre') cargarCierreCaja();
   }
 
   init();
