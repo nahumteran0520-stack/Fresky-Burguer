@@ -74,10 +74,15 @@
     .mod-chip.selected { background: var(--dark); color: #fff; border-color: var(--dark); }
 
     .cart-item {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 14px;
     }
-    .cart-item small { color: var(--primary); display: block; font-size: 12px; }
+    .cart-item small { color: var(--primary); display: block; font-size: 12px; margin-top: 2px; }
+    .cart-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .note-btn {
+      background: #f1f3f5; color: var(--dark); border: 1px solid var(--border);
+      padding: 4px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
     .qty-btn {
       background: #e9ecef; border: none; width: 26px; height: 26px;
       border-radius: 6px; font-weight: bold; cursor: pointer;
@@ -148,7 +153,7 @@
     table.closing-table th, table.closing-table td { padding: 7px 6px; border-bottom: 1px solid var(--border); }
     table.closing-table th { color: var(--muted); font-size: 12px; }
 
-    /* Modal de opciones por producto */
+    /* Editor de notas por ítem en carrito */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.55);
       display: flex; align-items: center; justify-content: center;
@@ -183,7 +188,7 @@
 <div class="container">
   <!-- CAJA -->
   <section id="viewCaja">
-    <h3 style="margin:4px 0 8px;">Menú (toca un producto para elegir opciones)</h3>
+    <h3 style="margin:4px 0 8px;">Menú (toca para agregar al pedido; usa Notas en el carrito)</h3>
     <div class="grid-menu" id="menuGrid"></div>
     <div class="status-note" id="rateStatus">Cargando tasa BCV...</div>
 
@@ -245,16 +250,16 @@
   </section>
 </div>
 
-<!-- MODAL DE OPCIONES DESPUÉS DE ELEGIR EL PRODUCTO -->
+<!-- EDITOR DE NOTAS PARA UN ÍTEM YA AGREGADO -->
 <div class="modal-backdrop hidden" id="modModal">
   <div class="modal-card">
     <h3 class="modal-title" id="modalProdName">Producto</h3>
-    <p class="modal-sub" id="modalProdPrice">$0.00 — Elige opciones para este ítem</p>
+    <p class="modal-sub" id="modalProdPrice">Opciones para este ítem en el pedido</p>
     <div class="mods-row" id="modalModsContainer"></div>
     <input type="text" id="modalCustomNote" placeholder="Otra nota (opcional, ej: bien cocido)" style="margin-top:6px;" />
     <div class="modal-actions">
       <button type="button" class="btn-outline" id="btnModalCancel" style="flex:1;">Cancelar</button>
-      <button type="button" class="btn-primary" id="btnModalConfirm" style="flex:2; padding:11px; font-size:14px;">Agregar al pedido</button>
+      <button type="button" class="btn-primary" id="btnModalConfirm" style="flex:2; padding:11px; font-size:14px;">Guardar nota</button>
     </div>
   </div>
 </div>
@@ -271,7 +276,7 @@
   ];
 
   const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
-  let pendingProduct = null;
+  let editingCartIdx = null;
   let modalSelectedMods = [];
   let menu = [...DEFAULT_MENU];
   let cart = [];
@@ -348,7 +353,7 @@
 
     document.getElementById('menuGrid').addEventListener('click', e => {
       const card = e.target.closest('.prod-card');
-      if (card) openModModal(card.dataset.id);
+      if (card) addToCartDirect(card.dataset.id);
     });
 
     document.getElementById('modalModsContainer').addEventListener('click', e => {
@@ -361,15 +366,20 @@
     });
 
     document.getElementById('btnModalCancel').addEventListener('click', closeModModal);
-    document.getElementById('btnModalConfirm').addEventListener('click', confirmAddToCart);
+    document.getElementById('btnModalConfirm').addEventListener('click', saveItemNote);
     document.getElementById('modModal').addEventListener('click', e => {
       if (e.target.id === 'modModal') closeModModal();
     });
 
     document.getElementById('cartList').addEventListener('click', e => {
-      const btn = e.target.closest('.qty-btn');
-      if (!btn) return;
-      changeQty(Number(btn.dataset.idx), Number(btn.dataset.delta));
+      const noteBtn = e.target.closest('.note-btn');
+      if (noteBtn) {
+        openNoteEditor(Number(noteBtn.dataset.idx));
+        return;
+      }
+      const qtyBtn = e.target.closest('.qty-btn');
+      if (!qtyBtn) return;
+      changeQty(Number(qtyBtn.dataset.idx), Number(qtyBtn.dataset.delta));
     });
 
     document.getElementById('ordersList').addEventListener('click', e => {
@@ -416,14 +426,38 @@
     `).join('');
   }
 
-  function openModModal(id) {
+  function addToCartDirect(id) {
     const p = menu.find(x => String(x.id) === String(id));
     if (!p) return;
-    pendingProduct = p;
-    modalSelectedMods = [];
-    document.getElementById('modalProdName').textContent = p.nombre;
-    document.getElementById('modalProdPrice').textContent = `$${Number(p.precio || 0).toFixed(2)} — Elige opciones para este ítem`;
-    document.getElementById('modalCustomNote').value = '';
+    const existing = cart.find(c => String(c.id) === String(p.id) && !c.nota);
+    if (existing) existing.qty++;
+    else {
+      cart.push({
+        id: p.id,
+        nombre: p.nombre,
+        precio: Number(p.precio || 0),
+        qty: 1,
+        nota: ''
+      });
+    }
+    renderCart();
+  }
+
+  function openNoteEditor(idx) {
+    const item = cart[idx];
+    if (!item) return;
+    editingCartIdx = idx;
+    const parts = String(item.nota || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    modalSelectedMods = parts.filter(part => MODS.includes(part));
+    const customParts = parts.filter(part => !MODS.includes(part));
+
+    document.getElementById('modalProdName').textContent = `${item.qty}x ${item.nombre}`;
+    document.getElementById('modalProdPrice').textContent = 'Selecciona notas para este ítem';
+    document.getElementById('modalCustomNote').value = customParts.join(', ');
     renderModalMods();
     document.getElementById('modModal').classList.remove('hidden');
   }
@@ -436,29 +470,28 @@
   }
 
   function closeModModal() {
-    pendingProduct = null;
+    editingCartIdx = null;
     modalSelectedMods = [];
     document.getElementById('modModal').classList.add('hidden');
   }
 
-  function confirmAddToCart() {
-    if (!pendingProduct) return;
+  function saveItemNote() {
+    if (editingCartIdx === null || !cart[editingCartIdx]) return;
     const customNote = document.getElementById('modalCustomNote').value.trim();
     const parts = [...modalSelectedMods];
     if (customNote) parts.push(customNote);
     const nota = parts.join(', ');
 
-    const existing = cart.find(c => String(c.id) === String(pendingProduct.id) && c.nota === nota);
-    if (existing) existing.qty++;
-    else {
-      cart.push({
-        id: pendingProduct.id,
-        nombre: pendingProduct.nombre,
-        precio: Number(pendingProduct.precio || 0),
-        qty: 1,
-        nota
-      });
+    const current = cart[editingCartIdx];
+    current.nota = nota;
+
+    // Fusiona si ya existe otra fila idéntica con la misma nota
+    const dupIdx = cart.findIndex((c, i) => i !== editingCartIdx && String(c.id) === String(current.id) && c.nota === nota);
+    if (dupIdx !== -1) {
+      cart[dupIdx].qty += current.qty;
+      cart.splice(editingCartIdx, 1);
     }
+
     closeModModal();
     renderCart();
   }
@@ -488,8 +521,9 @@
             <strong>${item.qty}x ${escapeHtml(item.nombre)}</strong>
             ${item.nota ? `<small>Nota: ${escapeHtml(item.nota)}</small>` : ''}
           </div>
-          <div style="display:flex; align-items:center; gap:6px;">
+          <div class="cart-controls">
             <span>$${(item.precio * item.qty).toFixed(2)}</span>
+            <button type="button" class="note-btn" data-idx="${i}">📝 Notas</button>
             <button type="button" class="qty-btn" data-idx="${i}" data-delta="-1">-</button>
             <button type="button" class="qty-btn" data-idx="${i}" data-delta="1">+</button>
           </div>
