@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Control de Pedidos - Comida Rápida</title>
+  <title>Fresky-Burguer - Control de Pedidos</title>
   <style>
     :root {
       --bg: #f4f6f8;
@@ -27,8 +27,12 @@
     header h1 { font-size: 16px; margin: 0; }
     .rate-box { display: flex; align-items: center; gap: 6px; font-size: 13px; }
     .rate-box input {
-      width: 72px; padding: 4px 6px; border-radius: 6px; border: none;
+      width: 84px; padding: 4px 6px; border-radius: 6px; border: none;
       font-weight: bold; text-align: right;
+    }
+    .rate-btn {
+      background: rgba(255,255,255,0.18); color: #fff; border: 1px solid rgba(255,255,255,0.35);
+      border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 12px;
     }
 
     .tabs {
@@ -49,7 +53,7 @@
     }
     .prod-card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px; text-align: center; cursor: pointer;
+      padding: 12px; text-align: center; cursor: pointer; user-select: none;
       box-shadow: 0 2px 4px rgba(0,0,0,0.04); transition: transform .08s;
     }
     .prod-card:active { transform: scale(0.96); }
@@ -92,7 +96,6 @@
       padding: 13px; border-radius: 10px; font-size: 16px; font-weight: 700; cursor: pointer;
     }
 
-    /* Cola / Cocina */
     .order-card {
       background: var(--card); border-radius: 12px; padding: 14px;
       margin-bottom: 12px; border-left: 8px solid var(--pending);
@@ -104,9 +107,7 @@
       display: flex; justify-content: space-between; align-items: center;
       margin-bottom: 8px;
     }
-    .ticket-badge {
-      font-size: 20px; font-weight: 900; color: var(--dark);
-    }
+    .ticket-badge { font-size: 20px; font-weight: 900; color: var(--dark); }
     .status-badge {
       padding: 4px 10px; border-radius: 20px; font-size: 12px;
       font-weight: 700; color: #fff; background: var(--pending);
@@ -123,25 +124,26 @@
     .btn-cook { background: var(--cooking); }
     .btn-ready { background: var(--ready); }
     .btn-done { background: var(--dark); }
+    .status-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
   </style>
 </head>
 <body>
 
 <header>
-  <h1>🍔 Comanda Rápida</h1>
+  <h1>🍔 Fresky-Burguer</h1>
   <div class="rate-box">
     <span>Tasa Bs:</span>
     <input type="number" id="tasaInput" step="0.01" value="60.00" />
+    <button type="button" class="rate-btn" id="btnRefreshRate" title="Actualizar tasa BCV">BCV</button>
   </div>
 </header>
 
 <div class="tabs">
-  <button class="tab-btn active" onclick="switchTab('caja', this)">➕ Nuevo Pedido</button>
-  <button class="tab-btn" onclick="switchTab('cocina', this)">🔥 En Cola (<span id="badgeCount">0</span>)</button>
+  <button type="button" class="tab-btn active" data-tab="caja">➕ Nuevo Pedido</button>
+  <button type="button" class="tab-btn" data-tab="cocina">🔥 En Cola (<span id="badgeCount">0</span>)</button>
 </div>
 
 <div class="container">
-  <!-- VISTA CAJA -->
   <section id="viewCaja">
     <div class="panel" style="margin-top:0;">
       <h3>Notas rápidas antes de tocar el producto:</h3>
@@ -150,6 +152,7 @@
 
     <h3 style="margin:14px 0 8px;">Menú</h3>
     <div class="grid-menu" id="menuGrid"></div>
+    <div class="status-note" id="rateStatus">Cargando tasa BCV...</div>
 
     <div class="panel">
       <h3>🛒 Pedido actual</h3>
@@ -169,30 +172,29 @@
         <option value="Mixto">Pago Mixto</option>
       </select>
 
-      <button class="btn-primary" id="btnEnviar" onclick="enviarPedido()">Registrar Pedido</button>
+      <button type="button" class="btn-primary" id="btnEnviar">Registrar Pedido</button>
     </div>
   </section>
 
-  <!-- VISTA COCINA / COLA -->
   <section id="viewCocina" class="hidden">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <small id="syncInfo" style="color:var(--muted);">Actualizando automáticamente...</small>
-      <button onclick="cargarPedidos()" style="padding:6px 12px; border-radius:6px; border:1px solid var(--border); background:#fff;">↻ Actualizar</button>
+      <button type="button" id="btnReloadOrders" style="padding:6px 12px; border-radius:6px; border:1px solid var(--border); background:#fff;">↻ Actualizar</button>
     </div>
     <div id="ordersList"></div>
   </section>
 </div>
 
 <script>
-  // Pega aquí tu URL de Google Apps Script (/exec). Vacío = modo prueba local.
-  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
+  // Pega aquí tu URL /exec de Google Apps Script (sin espacios ni saltos de línea)
+  const SCRIPT_URL = '';
 
   const DEFAULT_MENU = [
-    { id: 1, nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00 },
-    { id: 2, nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50 },
-    { id: 3, nombre: 'Hamburguesa Res', categoria: 'Hamburguesas', precio: 5.00 },
-    { id: 4, nombre: 'Pepito Mixto', categoria: 'Pepitos', precio: 7.00 },
-    { id: 5, nombre: 'Refresco Lata', categoria: 'Bebidas', precio: 1.50 }
+    { id: '1', nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00 },
+    { id: '2', nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50 },
+    { id: '3', nombre: 'Hamburguesa Res', categoria: 'Hamburguesas', precio: 5.00 },
+    { id: '4', nombre: 'Pepito Mixto', categoria: 'Pepitos', precio: 7.00 },
+    { id: '5', nombre: 'Refresco Lata', categoria: 'Bebidas', precio: 1.50 }
   ];
 
   const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
@@ -202,25 +204,108 @@
   let orders = [];
   let localTicketCounter = 1;
 
+  function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+
   function init() {
+    const cachedRate = localStorage.getItem('bcv_rate');
+    if (cachedRate && Number(cachedRate) > 0) {
+      document.getElementById('tasaInput').value = Number(cachedRate).toFixed(2);
+    }
+
+    bindEvents();
     renderMods();
     renderMenu();
-    if (SCRIPT_URL) {
-      cargarDatosIniciales();
-      setInterval(cargarPedidos, 10000);
+    renderCart();
+    renderOrders();
+    obtenerTasaBCV();
+
+    const cleanUrl = SCRIPT_URL.trim();
+    if (cleanUrl) {
+      cargarDatosIniciales(cleanUrl);
+      setInterval(() => cargarPedidos(cleanUrl), 10000);
     } else {
       const saved = localStorage.getItem('demo_orders');
-      if (saved) orders = JSON.parse(saved);
+      if (saved) {
+        try { orders = JSON.parse(saved) || []; } catch (_) { orders = []; }
+      }
       renderOrders();
-      document.getElementById('syncInfo').textContent = 'Modo prueba local (sin Google Sheets conectado)';
+      document.getElementById('syncInfo').textContent = 'Modo prueba local (sin SCRIPT_URL)';
     }
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab, btn));
+    });
+
     document.getElementById('tasaInput').addEventListener('input', renderCart);
+    document.getElementById('btnRefreshRate').addEventListener('click', obtenerTasaBCV);
+    document.getElementById('btnEnviar').addEventListener('click', enviarPedido);
+    document.getElementById('btnReloadOrders').addEventListener('click', () => {
+      const cleanUrl = SCRIPT_URL.trim();
+      if (cleanUrl) cargarPedidos(cleanUrl);
+      else renderOrders();
+    });
+
+    document.getElementById('menuGrid').addEventListener('click', e => {
+      const card = e.target.closest('.prod-card');
+      if (card) addToCart(card.dataset.id);
+    });
+
+    document.getElementById('modsContainer').addEventListener('click', e => {
+      const chip = e.target.closest('.mod-chip');
+      if (chip) toggleMod(chip.dataset.mod);
+    });
+
+    document.getElementById('cartList').addEventListener('click', e => {
+      const btn = e.target.closest('.qty-btn');
+      if (!btn) return;
+      changeQty(Number(btn.dataset.idx), Number(btn.dataset.delta));
+    });
+
+    document.getElementById('ordersList').addEventListener('click', e => {
+      const btn = e.target.closest('.action-btn');
+      if (!btn) return;
+      cambiarEstado(btn.dataset.id, btn.dataset.status);
+    });
+  }
+
+  async function obtenerTasaBCV() {
+    const statusEl = document.getElementById('rateStatus');
+    const input = document.getElementById('tasaInput');
+    const endpoints = [
+      { url: 'https://ve.dolarapi.com/v1/dolares/oficial', pick: d => d?.promedio },
+      { url: 'https://pydolarve.org/api/v1/dollar?page=bcv', pick: d => d?.monitors?.usd?.price }
+    ];
+
+    for (const ep of endpoints) {
+      try {
+        const res = await fetch(ep.url, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const rate = Number(ep.pick(data));
+        if (rate > 0) {
+          input.value = rate.toFixed(2);
+          localStorage.setItem('bcv_rate', String(rate));
+          statusEl.textContent = `Tasa BCV actualizada: ${rate.toFixed(2)} Bs/USD`;
+          renderCart();
+          return;
+        }
+      } catch (_) {
+        // Intenta el siguiente endpoint
+      }
+    }
+    statusEl.textContent = 'No se pudo consultar BCV en línea; usando tasa manual/guardada.';
   }
 
   function renderMods() {
     const el = document.getElementById('modsContainer');
     el.innerHTML = MODS.map(m =>
-      `<button class="mod-chip ${selectedMods.includes(m) ? 'selected' : ''}" onclick="toggleMod('${m}')">${m}</button>`
+      `<button type="button" class="mod-chip ${selectedMods.includes(m) ? 'selected' : ''}" data-mod="${escapeHtml(m)}">${escapeHtml(m)}</button>`
     ).join('');
   }
 
@@ -233,27 +318,28 @@
   function renderMenu() {
     const el = document.getElementById('menuGrid');
     el.innerHTML = menu.map(p => `
-      <div class="prod-card" onclick="addToCart(${p.id})">
-        <div class="prod-cat">${p.categoria}</div>
-        <div class="prod-name">${p.nombre}</div>
-        <div class="prod-price">$${p.precio.toFixed(2)}</div>
+      <div class="prod-card" data-id="${escapeHtml(p.id)}">
+        <div class="prod-cat">${escapeHtml(p.categoria)}</div>
+        <div class="prod-name">${escapeHtml(p.nombre)}</div>
+        <div class="prod-price">$${Number(p.precio || 0).toFixed(2)}</div>
       </div>
     `).join('');
   }
 
   function addToCart(id) {
-    const p = menu.find(x => x.id === id);
+    const p = menu.find(x => String(x.id) === String(id));
     if (!p) return;
     const nota = selectedMods.join(', ');
-    const existing = cart.find(c => c.id === id && c.nota === nota);
+    const existing = cart.find(c => String(c.id) === String(p.id) && c.nota === nota);
     if (existing) existing.qty++;
-    else cart.push({ id: p.id, nombre: p.nombre, precio: p.precio, qty: 1, nota });
+    else cart.push({ id: p.id, nombre: p.nombre, precio: Number(p.precio || 0), qty: 1, nota });
     selectedMods = [];
     renderMods();
     renderCart();
   }
 
   function changeQty(idx, delta) {
+    if (!cart[idx]) return;
     cart[idx].qty += delta;
     if (cart[idx].qty <= 0) cart.splice(idx, 1);
     renderCart();
@@ -274,13 +360,13 @@
       return `
         <div class="cart-item">
           <div>
-            <strong>${item.qty}x ${item.nombre}</strong>
-            ${item.nota ? `<small>Nota: ${item.nota}</small>` : ''}
+            <strong>${item.qty}x ${escapeHtml(item.nombre)}</strong>
+            ${item.nota ? `<small>Nota: ${escapeHtml(item.nota)}</small>` : ''}
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <span>$${(item.precio * item.qty).toFixed(2)}</span>
-            <button class="qty-btn" onclick="changeQty(${i}, -1)">-</button>
-            <button class="qty-btn" onclick="changeQty(${i}, 1)">+</button>
+            <button type="button" class="qty-btn" data-idx="${i}" data-delta="-1">-</button>
+            <button type="button" class="qty-btn" data-idx="${i}" data-delta="1">+</button>
           </div>
         </div>
       `;
@@ -292,26 +378,27 @@
   async function enviarPedido() {
     if (cart.length === 0) return alert('Agrega al menos un producto.');
     const cliente = document.getElementById('clienteInput').value.trim();
-    if (!cliente) return alert('Escribe el nombre, mesa o seña del cliente para no confundir el pedido.');
+    if (!cliente) return alert('Escribe el nombre, mesa o seña del cliente.');
 
     const tasa = parseFloat(document.getElementById('tasaInput').value) || 0;
     const totalUsd = cart.reduce((s, i) => s + i.precio * i.qty, 0);
     const totalBs = +(totalUsd * tasa).toFixed(2);
     const pago = document.getElementById('pagoSelect').value;
+    const cleanUrl = SCRIPT_URL.trim();
 
     const btn = document.getElementById('btnEnviar');
     btn.disabled = true;
     btn.textContent = 'Guardando...';
 
     try {
-      if (SCRIPT_URL) {
-        const res = await fetch(SCRIPT_URL, {
+      if (cleanUrl) {
+        const res = await fetch(cleanUrl, {
           method: 'POST',
           body: JSON.stringify({ action: 'createOrder', cliente, items: cart, totalUsd, totalBs, tasa, pago })
         });
         const data = await res.json();
-        alert(`✅ Pedido registrado: Ticket ${data.ticket} (${cliente})`);
-        await cargarPedidos();
+        alert(`✅ Pedido registrado: Ticket ${data.ticket || ''} (${cliente})`);
+        await cargarPedidos(cleanUrl);
       } else {
         const ticket = '#' + String(localTicketCounter++).padStart(2, '0');
         orders.push({
@@ -334,50 +421,52 @@
     }
   }
 
-  async function cargarDatosIniciales() {
+  async function cargarDatosIniciales(url) {
     try {
-      const res = await fetch(SCRIPT_URL + '?action=getAll');
+      const res = await fetch(url + '?action=getAll');
       const data = await res.json();
-      if (data.menu && data.menu.length) {
+      if (Array.isArray(data.menu) && data.menu.length) {
         menu = data.menu;
         renderMenu();
       }
-      orders = data.orders || [];
+      orders = Array.isArray(data.orders) ? data.orders : [];
       renderOrders();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error('Error cargando datos iniciales:', e);
+    }
   }
 
-  async function cargarPedidos() {
-    if (!SCRIPT_URL) return renderOrders();
+  async function cargarPedidos(url) {
     try {
-      const res = await fetch(SCRIPT_URL + '?action=getOrders');
-      orders = await res.json();
+      const res = await fetch(url + '?action=getOrders');
+      const data = await res.json();
+      orders = Array.isArray(data) ? data : [];
       renderOrders();
       document.getElementById('syncInfo').textContent = 'Actualizado: ' + new Date().toLocaleTimeString();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error('Error cargando pedidos:', e);
+    }
   }
 
   async function cambiarEstado(id, nuevoEstado) {
-    if (SCRIPT_URL) {
-      await fetch(SCRIPT_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'updateStatus', id, estado: nuevoEstado })
-      });
-      if (nuevoEstado === 'Entregado') orders = orders.filter(o => o.id !== id);
-      else {
-        const ord = orders.find(o => o.id === id);
-        if (ord) ord.estado = nuevoEstado;
+    const cleanUrl = SCRIPT_URL.trim();
+    if (cleanUrl) {
+      try {
+        await fetch(cleanUrl, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'updateStatus', id, estado: nuevoEstado })
+        });
+      } catch (e) {
+        console.error('Error actualizando estado:', e);
       }
-      renderOrders();
-    } else {
-      if (nuevoEstado === 'Entregado') orders = orders.filter(o => o.id !== id);
-      else {
-        const ord = orders.find(o => o.id === id);
-        if (ord) ord.estado = nuevoEstado;
-      }
-      localStorage.setItem('demo_orders', JSON.stringify(orders));
-      renderOrders();
     }
+    if (nuevoEstado === 'Entregado') orders = orders.filter(o => String(o.id) !== String(id));
+    else {
+      const ord = orders.find(o => String(o.id) === String(id));
+      if (ord) ord.estado = nuevoEstado;
+    }
+    if (!cleanUrl) localStorage.setItem('demo_orders', JSON.stringify(orders));
+    renderOrders();
   }
 
   function renderOrders() {
@@ -388,22 +477,22 @@
       return;
     }
     container.innerHTML = orders.map(o => `
-      <div class="order-card ${o.estado}">
+      <div class="order-card ${escapeHtml(o.estado)}">
         <div class="order-head">
           <div>
-            <span class="ticket-badge">${o.ticket}</span>
-            <strong style="margin-left:8px; font-size:16px;">${o.cliente}</strong>
+            <span class="ticket-badge">${escapeHtml(o.ticket)}</span>
+            <strong style="margin-left:8px; font-size:16px;">${escapeHtml(o.cliente)}</strong>
           </div>
-          <span class="status-badge ${o.estado}">${o.estado}</span>
+          <span class="status-badge ${escapeHtml(o.estado)}">${escapeHtml(o.estado)}</span>
         </div>
-        <small style="color:var(--muted);">🕒 ${o.hora} | ${o.pago} | $${Number(o.totalUsd).toFixed(2)}</small>
+        <small style="color:var(--muted);">🕒 ${escapeHtml(o.hora)} | ${escapeHtml(o.pago)} | $${Number(o.totalUsd || 0).toFixed(2)}</small>
         <ul class="order-items">
-          ${o.items.map(i => `<li><strong>${i.qty}x ${i.nombre}</strong> ${i.nota ? `<em style="color:var(--primary);">(${i.nota})</em>` : ''}</li>`).join('')}
+          ${(o.items || []).map(i => `<li><strong>${escapeHtml(i.qty)}x ${escapeHtml(i.nombre)}</strong> ${i.nota ? `<em style="color:var(--primary);">(${escapeHtml(i.nota)})</em>` : ''}</li>`).join('')}
         </ul>
         <div class="order-actions">
-          ${o.estado === 'Pendiente' ? `<button class="action-btn btn-cook" onclick="cambiarEstado('${o.id}', 'En plancha')">🍳 En plancha</button>` : ''}
-          ${o.estado !== 'Listo' ? `<button class="action-btn btn-ready" onclick="cambiarEstado('${o.id}', 'Listo')">✅ Listo</button>` : ''}
-          <button class="action-btn btn-done" onclick="cambiarEstado('${o.id}', 'Entregado')">🤝 Entregado</button>
+          ${o.estado === 'Pendiente' ? `<button type="button" class="action-btn btn-cook" data-id="${escapeHtml(o.id)}" data-status="En plancha">🍳 En plancha</button>` : ''}
+          ${o.estado !== 'Listo' ? `<button type="button" class="action-btn btn-ready" data-id="${escapeHtml(o.id)}" data-status="Listo">✅ Listo</button>` : ''}
+          <button type="button" class="action-btn btn-done" data-id="${escapeHtml(o.id)}" data-status="Entregado">🤝 Entregado</button>
         </div>
       </div>
     `).join('');
