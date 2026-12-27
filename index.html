@@ -68,8 +68,8 @@
     .panel h3 { margin: 0 0 10px; font-size: 15px; }
     .mods-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .mod-chip {
-      border: 1px solid var(--border); background: #fff; padding: 6px 10px;
-      border-radius: 20px; font-size: 12px; cursor: pointer;
+      border: 1px solid var(--border); background: #fff; padding: 8px 12px;
+      border-radius: 20px; font-size: 13px; cursor: pointer;
     }
     .mod-chip.selected { background: var(--dark); color: #fff; border-color: var(--dark); }
 
@@ -147,6 +147,20 @@
     table.closing-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }
     table.closing-table th, table.closing-table td { padding: 7px 6px; border-bottom: 1px solid var(--border); }
     table.closing-table th { color: var(--muted); font-size: 12px; }
+
+    /* Modal de opciones por producto */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px; z-index: 50;
+    }
+    .modal-card {
+      width: 100%; max-width: 420px; background: var(--card);
+      border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+    }
+    .modal-title { margin: 0 0 4px; font-size: 18px; color: var(--dark); }
+    .modal-sub { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+    .modal-actions { display: flex; gap: 8px; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -169,12 +183,7 @@
 <div class="container">
   <!-- CAJA -->
   <section id="viewCaja">
-    <div class="panel" style="margin-top:0;">
-      <h3>Notas rápidas antes de tocar el producto:</h3>
-      <div class="mods-row" id="modsContainer"></div>
-    </div>
-
-    <h3 style="margin:14px 0 8px;">Menú</h3>
+    <h3 style="margin:4px 0 8px;">Menú (toca un producto para elegir opciones)</h3>
     <div class="grid-menu" id="menuGrid"></div>
     <div class="status-note" id="rateStatus">Cargando tasa BCV...</div>
 
@@ -236,6 +245,20 @@
   </section>
 </div>
 
+<!-- MODAL DE OPCIONES DESPUÉS DE ELEGIR EL PRODUCTO -->
+<div class="modal-backdrop hidden" id="modModal">
+  <div class="modal-card">
+    <h3 class="modal-title" id="modalProdName">Producto</h3>
+    <p class="modal-sub" id="modalProdPrice">$0.00 — Elige opciones para este ítem</p>
+    <div class="mods-row" id="modalModsContainer"></div>
+    <input type="text" id="modalCustomNote" placeholder="Otra nota (opcional, ej: bien cocido)" style="margin-top:6px;" />
+    <div class="modal-actions">
+      <button type="button" class="btn-outline" id="btnModalCancel" style="flex:1;">Cancelar</button>
+      <button type="button" class="btn-primary" id="btnModalConfirm" style="flex:2; padding:11px; font-size:14px;">Agregar al pedido</button>
+    </div>
+  </div>
+</div>
+
 <script>
   const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
 
@@ -248,7 +271,8 @@
   ];
 
   const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
-  let selectedMods = [];
+  let pendingProduct = null;
+  let modalSelectedMods = [];
   let menu = [...DEFAULT_MENU];
   let cart = [];
   let orders = [];
@@ -280,7 +304,6 @@
     if (dateInput && !dateInput.value) dateInput.value = todayStr();
 
     bindEvents();
-    renderMods();
     renderMenu();
     renderCart();
     renderOrders();
@@ -325,12 +348,22 @@
 
     document.getElementById('menuGrid').addEventListener('click', e => {
       const card = e.target.closest('.prod-card');
-      if (card) addToCart(card.dataset.id);
+      if (card) openModModal(card.dataset.id);
     });
 
-    document.getElementById('modsContainer').addEventListener('click', e => {
+    document.getElementById('modalModsContainer').addEventListener('click', e => {
       const chip = e.target.closest('.mod-chip');
-      if (chip) toggleMod(chip.dataset.mod);
+      if (!chip) return;
+      const m = chip.dataset.mod;
+      if (modalSelectedMods.includes(m)) modalSelectedMods = modalSelectedMods.filter(x => x !== m);
+      else modalSelectedMods.push(m);
+      renderModalMods();
+    });
+
+    document.getElementById('btnModalCancel').addEventListener('click', closeModModal);
+    document.getElementById('btnModalConfirm').addEventListener('click', confirmAddToCart);
+    document.getElementById('modModal').addEventListener('click', e => {
+      if (e.target.id === 'modModal') closeModModal();
     });
 
     document.getElementById('cartList').addEventListener('click', e => {
@@ -372,19 +405,6 @@
     statusEl.textContent = 'No se pudo consultar BCV en línea; usando tasa manual/guardada.';
   }
 
-  function renderMods() {
-    const el = document.getElementById('modsContainer');
-    el.innerHTML = MODS.map(m =>
-      `<button type="button" class="mod-chip ${selectedMods.includes(m) ? 'selected' : ''}" data-mod="${escapeHtml(m)}">${escapeHtml(m)}</button>`
-    ).join('');
-  }
-
-  function toggleMod(m) {
-    if (selectedMods.includes(m)) selectedMods = selectedMods.filter(x => x !== m);
-    else selectedMods.push(m);
-    renderMods();
-  }
-
   function renderMenu() {
     const el = document.getElementById('menuGrid');
     el.innerHTML = menu.map(p => `
@@ -396,15 +416,50 @@
     `).join('');
   }
 
-  function addToCart(id) {
+  function openModModal(id) {
     const p = menu.find(x => String(x.id) === String(id));
     if (!p) return;
-    const nota = selectedMods.join(', ');
-    const existing = cart.find(c => String(c.id) === String(p.id) && c.nota === nota);
+    pendingProduct = p;
+    modalSelectedMods = [];
+    document.getElementById('modalProdName').textContent = p.nombre;
+    document.getElementById('modalProdPrice').textContent = `$${Number(p.precio || 0).toFixed(2)} — Elige opciones para este ítem`;
+    document.getElementById('modalCustomNote').value = '';
+    renderModalMods();
+    document.getElementById('modModal').classList.remove('hidden');
+  }
+
+  function renderModalMods() {
+    const el = document.getElementById('modalModsContainer');
+    el.innerHTML = MODS.map(m =>
+      `<button type="button" class="mod-chip ${modalSelectedMods.includes(m) ? 'selected' : ''}" data-mod="${escapeHtml(m)}">${escapeHtml(m)}</button>`
+    ).join('');
+  }
+
+  function closeModModal() {
+    pendingProduct = null;
+    modalSelectedMods = [];
+    document.getElementById('modModal').classList.add('hidden');
+  }
+
+  function confirmAddToCart() {
+    if (!pendingProduct) return;
+    const customNote = document.getElementById('modalCustomNote').value.trim();
+    const parts = [...modalSelectedMods];
+    if (customNote) parts.push(customNote);
+    const nota = parts.join(', ');
+
+    const existing = cart.find(c => String(c.id) === String(pendingProduct.id) && c.nota === nota);
     if (existing) existing.qty++;
-    else cart.push({ id: p.id, nombre: p.nombre, precio: Number(p.precio || 0), qty: 1, nota });
-    selectedMods = [];
-    renderMods();
+    else {
+      cart.push({
+        id: pendingProduct.id,
+        nombre: pendingProduct.nombre,
+        precio: Number(pendingProduct.precio || 0),
+        qty: 1,
+        nota
+      });
+    }
+    closeModModal();
     renderCart();
   }
 
