@@ -1,0 +1,651 @@
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
+
+const DEFAULT_MENU = [
+  { id: '1', nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00 },
+  { id: '2', nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50 },
+  { id: '3', nombre: 'Hamburguesa Res', categoria: 'Hamburguesas', precio: 5.00 },
+  { id: '4', nombre: 'Pepito Mixto', categoria: 'Pepitos', precio: 7.00 },
+  { id: '5', nombre: 'Refresco Lata', categoria: 'Bebidas', precio: 1.50 }
+];
+
+const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
+
+let editingCartIdx = null;
+let modalSelectedMods = [];
+let menu = [...DEFAULT_MENU];
+let cart = [];
+let orders = [];
+let knownOrderIds = new Set();
+let firstOrdersLoad = true;
+let soundEnabled = false;
+let audioCtx = null;
+let localTicketCounter = 1;
+let lastClosingReport = null;
+let lastClosingText = '';
+
+// Rendimiento y sincronización en tiempo real
+let isFetchingOrders = false;
+let lastOrdersSignature = '';
+
+const orderChannel = ('BroadcastChannel' in window)
+  ? new BroadcastChannel('fresky_orders_sync')
+  : null;
+
+function notifyOrdersUpdated() {
+  try {
+    localStorage.setItem('fresky_orders_ping', String(Date.now()));
+  } catch (_) {}
+  if (orderChannel) {
+    orderChannel.postMessage({ type: 'orders_updated', ts: Date.now() });
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, m => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+function todayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function playAlertSound() {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.setValueAtTime(1174.66, now + 0.12);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  } catch (_) {}
+}
+
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  const btn = document.getElementById('btnToggleSound');
+  btn.textContent = soundEnabled ? '🔔 Sonido ON' : '🔕 Sonido OFF';
+  if (soundEnabled) playAlertSound();
+}
+
+function init() {
+  const params = new URLSearchParams(window.location.search);
+  const isKiosk = params.get('vista') === 'cocina' || window.location.hash === '#cocina';
+
+  if (isKiosk) {
+    document.body.classList.add('kiosk-mode');
+    document.title = 'Kiosko Cocina - Fresky-Burguer';
+    document.getElementById('viewCaja').classList.add('hidden');
+    document.getElementById('viewCierre').classList.add('hidden');
+    document.getElementById('viewCocina').classList.remove('hidden');
+  }
+
+  const cachedRate = localStorage.getItem('bcv_rate');
+  if (cachedRate && Number(cachedRate) > 0) {
+    document.getElementById('tasaInput').value = Number(cachedRate).toFixed(2);
+  }
+
+  const dateInput = document.getElementById('closingDate');
+  if (dateInput && !dateInput.value) dateInput.value = todayStr();
+
+  bindEvents();
+  renderMenu();
+  renderCart();
+  renderOrders();
+  if (!isKiosk) obtenerTasaBCV();
+
+  const cleanUrl = SCRIPT_URL.trim();
+  if (cleanUrl) {
+    cargarDatosIniciales(cleanUrl);
+    setInterval(() => {
+      if (!document.hidden) cargarPedidos(cleanUrl);
+    }, 6000);
+  } else {
+    const saved = localStorage.getItem('demo_orders');
+    if (saved) {
+      try { orders = JSON.parse(saved) || []; } catch (_) { orders = []; }
+    }
+    applyOrdersList(orders);
+    document.getElementById('syncInfo').textContent = 'Modo prueba local (sin SCRIPT_URL)';
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && SCRIPT_URL.trim()) {
+      cargarPedidos(SCRIPT_URL.trim());
+    }
+  });
+
+  window.addEventListener('storage', e => {
+    if (e.key === 'fresky_orders_ping' && SCRIPT_URL.trim()) {
+      cargarPedidos(SCRIPT_URL.trim());
+    }
+  });
+
+  if (orderChannel) {
+    orderChannel.onmessage = () => {
+      if (SCRIPT_URL.trim()) cargarPedidos(SCRIPT_URL.trim());
+    };
+  }
+}
+
+function bindEvents() {
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab, btn));
+  });
+
+  document.getElementById('tasaInput').addEventListener('input', renderCart);
+  document.getElementById('btnRefreshRate').addEventListener('click', obtenerTasaBCV);
+  document.getElementById('btnEnviar').addEventListener('click', enviarPedido);
+  document.getElementById('btnToggleSound').addEventListener('click', toggleSound);
+  document.getElementById('btnReloadOrders').addEventListener('click', () => {
+    const cleanUrl = SCRIPT_URL.trim();
+    if (cleanUrl) cargarPedidos(cleanUrl);
+    else renderOrders();
+  });
+
+  document.getElementById('btnLoadClosing').addEventListener('click', cargarCierreCaja);
+  document.getElementById('btnCopyClosing').addEventListener('click', copiarResumenCierre);
+  document.getElementById('gastoUsd').addEventListener('input', () => {
+    if (lastClosingReport) renderClosing(lastClosingReport);
+  });
+  document.getElementById('gastoBs').addEventListener('input', () => {
+    if (lastClosingReport) renderClosing(lastClosingReport);
+  });
+
+  document.getElementById('menuGrid').addEventListener('click', e => {
+    const card = e.target.closest('.prod-card');
+    if (card) addToCartDirect(card.dataset.id);
+  });
+
+  document.getElementById('modalModsContainer').addEventListener('click', e => {
+    const chip = e.target.closest('.mod-chip');
+    if (!chip) return;
+    const m = chip.dataset.mod;
+    if (modalSelectedMods.includes(m)) modalSelectedMods = modalSelectedMods.filter(x => x !== m);
+    else modalSelectedMods.push(m);
+    renderModalMods();
+  });
+
+  document.getElementById('btnModalCancel').addEventListener('click', closeModModal);
+  document.getElementById('btnModalConfirm').addEventListener('click', saveItemNote);
+  document.getElementById('modModal').addEventListener('click', e => {
+    if (e.target.id === 'modModal') closeModModal();
+  });
+
+  document.getElementById('cartList').addEventListener('click', e => {
+    const noteBtn = e.target.closest('.note-btn');
+    if (noteBtn) {
+      openNoteEditor(Number(noteBtn.dataset.idx));
+      return;
+    }
+    const qtyBtn = e.target.closest('.qty-btn');
+    if (!qtyBtn) return;
+    changeQty(Number(qtyBtn.dataset.idx), Number(qtyBtn.dataset.delta));
+  });
+
+  document.getElementById('ordersList').addEventListener('click', e => {
+    const btn = e.target.closest('.action-btn');
+    if (!btn) return;
+    cambiarEstado(btn.dataset.id, btn.dataset.status);
+  });
+}
+
+function applyOrdersList(list) {
+  const incoming = Array.isArray(list) ? list : [];
+  const sig = JSON.stringify(incoming.map(o => [o.id, o.estado, o.ticket, (o.items || []).length]));
+  const incomingIds = new Set(incoming.map(o => String(o.id)));
+
+  if (!firstOrdersLoad && incoming.some(o => !knownOrderIds.has(String(o.id)))) {
+    playAlertSound();
+  }
+  firstOrdersLoad = false;
+  knownOrderIds = incomingIds;
+  orders = incoming;
+
+  if (sig !== lastOrdersSignature) {
+    lastOrdersSignature = sig;
+    renderOrders();
+  }
+}
+
+async function obtenerTasaBCV() {
+  const statusEl = document.getElementById('rateStatus');
+  const input = document.getElementById('tasaInput');
+  const endpoints = [
+    { url: 'https://ve.dolarapi.com/v1/dolares/oficial', pick: d => d?.promedio },
+    { url: 'https://pydolarve.org/api/v1/dollar?page=bcv', pick: d => d?.monitors?.usd?.price }
+  ];
+
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(ep.url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const rate = Number(ep.pick(data));
+      if (rate > 0) {
+        input.value = rate.toFixed(2);
+        localStorage.setItem('bcv_rate', String(rate));
+        statusEl.textContent = `Tasa BCV actualizada: ${rate.toFixed(2)} Bs/USD`;
+        renderCart();
+        return;
+      }
+    } catch (_) {}
+  }
+  statusEl.textContent = 'No se pudo consultar BCV en línea; usando tasa manual/guardada.';
+}
+
+function renderMenu() {
+  const el = document.getElementById('menuGrid');
+  el.innerHTML = menu.map(p => `
+    <div class="prod-card" data-id="${escapeHtml(p.id)}">
+      <div class="prod-cat">${escapeHtml(p.categoria)}</div>
+      <div class="prod-name">${escapeHtml(p.nombre)}</div>
+      <div class="prod-price">$${Number(p.precio || 0).toFixed(2)}</div>
+    </div>
+  `).join('');
+}
+
+function addToCartDirect(id) {
+  const p = menu.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const existing = cart.find(c => String(c.id) === String(p.id) && !c.nota);
+  if (existing) existing.qty++;
+  else {
+    cart.push({
+      id: p.id,
+      nombre: p.nombre,
+      precio: Number(p.precio || 0),
+      qty: 1,
+      nota: ''
+    });
+  }
+  renderCart();
+}
+
+function openNoteEditor(idx) {
+  const item = cart[idx];
+  if (!item) return;
+  editingCartIdx = idx;
+  const parts = String(item.nota || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  modalSelectedMods = parts.filter(part => MODS.includes(part));
+  const customParts = parts.filter(part => !MODS.includes(part));
+
+  document.getElementById('modalProdName').textContent = `${item.qty}x ${item.nombre}`;
+  document.getElementById('modalProdPrice').textContent = 'Selecciona notas para este ítem';
+  document.getElementById('modalCustomNote').value = customParts.join(', ');
+  renderModalMods();
+  document.getElementById('modModal').classList.remove('hidden');
+}
+
+function renderModalMods() {
+  const el = document.getElementById('modalModsContainer');
+  el.innerHTML = MODS.map(m =>
+    `<button type="button" class="mod-chip ${modalSelectedMods.includes(m) ? 'selected' : ''}" data-mod="${escapeHtml(m)}">${escapeHtml(m)}</button>`
+  ).join('');
+}
+
+function closeModModal() {
+  editingCartIdx = null;
+  modalSelectedMods = [];
+  document.getElementById('modModal').classList.add('hidden');
+}
+
+function saveItemNote() {
+  if (editingCartIdx === null || !cart[editingCartIdx]) return;
+  const customNote = document.getElementById('modalCustomNote').value.trim();
+  const parts = [...modalSelectedMods];
+  if (customNote) parts.push(customNote);
+  const nota = parts.join(', ');
+
+  const current = cart[editingCartIdx];
+  current.nota = nota;
+
+  const dupIdx = cart.findIndex((c, i) => i !== editingCartIdx && String(c.id) === String(current.id) && c.nota === nota);
+  if (dupIdx !== -1) {
+    cart[dupIdx].qty += current.qty;
+    cart.splice(editingCartIdx, 1);
+  }
+
+  closeModModal();
+  renderCart();
+}
+
+function changeQty(idx, delta) {
+  if (!cart[idx]) return;
+  cart[idx].qty += delta;
+  if (cart[idx].qty <= 0) cart.splice(idx, 1);
+  renderCart();
+}
+
+function renderCart() {
+  const list = document.getElementById('cartList');
+  const tasa = parseFloat(document.getElementById('tasaInput').value) || 0;
+  if (cart.length === 0) {
+    list.innerHTML = '<small class="muted-text">Toca un producto del menú para agregarlo.</small>';
+    document.getElementById('totalUsd').textContent = '$0.00';
+    document.getElementById('totalBs').textContent = '0.00';
+    return;
+  }
+  let total = 0;
+  list.innerHTML = cart.map((item, i) => {
+    total += item.precio * item.qty;
+    return `
+      <div class="cart-item">
+        <div>
+          <strong>${item.qty}x ${escapeHtml(item.nombre)}</strong>
+          ${item.nota ? `<small>Nota: ${escapeHtml(item.nota)}</small>` : ''}
+        </div>
+        <div class="cart-controls">
+          <span>$${(item.precio * item.qty).toFixed(2)}</span>
+          <button type="button" class="note-btn" data-idx="${i}">📝 Notas</button>
+          <button type="button" class="qty-btn" data-idx="${i}" data-delta="-1">-</button>
+          <button type="button" class="qty-btn" data-idx="${i}" data-delta="1">+</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+  document.getElementById('totalUsd').textContent = '$' + total.toFixed(2);
+  document.getElementById('totalBs').textContent = (total * tasa).toFixed(2);
+}
+
+async function enviarPedido() {
+  if (cart.length === 0) return alert('Agrega al menos un producto.');
+  const cliente = document.getElementById('clienteInput').value.trim();
+  if (!cliente) return alert('Escribe el nombre, mesa o seña del cliente.');
+
+  const tasa = parseFloat(document.getElementById('tasaInput').value) || 0;
+  const totalUsd = cart.reduce((s, i) => s + i.precio * i.qty, 0);
+  const totalBs = +(totalUsd * tasa).toFixed(2);
+  const pago = document.getElementById('pagoSelect').value;
+  const cleanUrl = SCRIPT_URL.trim();
+
+  const btn = document.getElementById('btnEnviar');
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+
+  try {
+    if (cleanUrl) {
+      const res = await fetch(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'createOrder', cliente, items: cart, totalUsd, totalBs, tasa, pago })
+      });
+      const data = await res.json();
+      alert(`✅ Pedido registrado: Ticket ${data.ticket || ''} (${cliente})`);
+      await cargarPedidos(cleanUrl);
+      notifyOrdersUpdated();
+    } else {
+      const ticket = '#' + String(localTicketCounter++).padStart(2, '0');
+      orders.push({
+        id: 'ORD-' + Date.now(), ticket, cliente,
+        fecha: todayStr(),
+        items: JSON.parse(JSON.stringify(cart)), totalUsd, totalBs, tasa, pago,
+        hora: new Date().toLocaleTimeString(), estado: 'Pendiente'
+      });
+      localStorage.setItem('demo_orders', JSON.stringify(orders));
+      applyOrdersList(orders);
+      notifyOrdersUpdated();
+      alert(`✅ Pedido registrado (Local): Ticket ${ticket} (${cliente})`);
+    }
+    cart = [];
+    document.getElementById('clienteInput').value = '';
+    renderCart();
+  } catch (err) {
+    alert('Error al guardar el pedido: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Registrar Pedido';
+  }
+}
+
+async function cargarDatosIniciales(url) {
+  try {
+    const sep = url.includes('?') ? '&' : '?';
+    const res = await fetch(`${url}${sep}action=getAll&_t=${Date.now()}`, { cache: 'no-store' });
+    const data = await res.json();
+    if (Array.isArray(data.menu) && data.menu.length) {
+      menu = data.menu;
+      renderMenu();
+    }
+    applyOrdersList(data.orders);
+  } catch (e) {
+    console.error('Error cargando datos iniciales:', e);
+  }
+}
+
+async function cargarPedidos(url) {
+  if (isFetchingOrders) return;
+  isFetchingOrders = true;
+  try {
+    const sep = url.includes('?') ? '&' : '?';
+    const res = await fetch(`${url}${sep}action=getOrders&_t=${Date.now()}`, { cache: 'no-store' });
+    const data = await res.json();
+    applyOrdersList(data);
+    document.getElementById('syncInfo').textContent = 'Actualizado: ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    console.error('Error cargando pedidos:', e);
+  } finally {
+    isFetchingOrders = false;
+  }
+}
+
+async function cambiarEstado(id, nuevoEstado) {
+  const cleanUrl = SCRIPT_URL.trim();
+  if (cleanUrl) {
+    try {
+      await fetch(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'updateStatus', id, estado: nuevoEstado })
+      });
+    } catch (e) {
+      console.error('Error actualizando estado:', e);
+    }
+  }
+  if (nuevoEstado === 'Entregado') orders = orders.filter(o => String(o.id) !== String(id));
+  else {
+    const ord = orders.find(o => String(o.id) === String(id));
+    if (ord) ord.estado = nuevoEstado;
+  }
+  if (!cleanUrl) localStorage.setItem('demo_orders', JSON.stringify(orders));
+  knownOrderIds = new Set(orders.map(o => String(o.id)));
+  lastOrdersSignature = JSON.stringify(orders.map(o => [o.id, o.estado, o.ticket, (o.items || []).length]));
+  renderOrders();
+  notifyOrdersUpdated();
+}
+
+function renderOrders() {
+  document.getElementById('badgeCount').textContent = orders.length;
+  const container = document.getElementById('ordersList');
+  if (orders.length === 0) {
+    container.innerHTML = '<div class="panel" style="text-align:center; color:var(--muted);">No hay pedidos pendientes 🎉</div>';
+    return;
+  }
+  container.innerHTML = orders.map(o => `
+    <div class="order-card ${escapeHtml(o.estado)}">
+      <div class="order-head">
+        <div>
+          <span class="ticket-badge">${escapeHtml(o.ticket)}</span>
+          <strong style="margin-left:8px; font-size:16px;">${escapeHtml(o.cliente)}</strong>
+        </div>
+        <span class="status-badge ${escapeHtml(o.estado)}">${escapeHtml(o.estado)}</span>
+      </div>
+      <small style="color:var(--muted);">🕒 ${escapeHtml(o.hora)} | ${escapeHtml(o.pago)} | $${Number(o.totalUsd || 0).toFixed(2)}</small>
+      <ul class="order-items">
+        ${(o.items || []).map(i => `<li><strong>${escapeHtml(i.qty)}x ${escapeHtml(i.nombre)}</strong> ${i.nota ? `<em style="color:var(--primary);">(${escapeHtml(i.nota)})</em>` : ''}</li>`).join('')}
+      </ul>
+      <div class="order-actions">
+        ${o.estado === 'Pendiente' ? `<button type="button" class="action-btn btn-cook" data-id="${escapeHtml(o.id)}" data-status="En plancha">🍳 En plancha</button>` : ''}
+        ${o.estado !== 'Listo' ? `<button type="button" class="action-btn btn-ready" data-id="${escapeHtml(o.id)}" data-status="Listo">✅ Listo</button>` : ''}
+        <button type="button" class="action-btn btn-done" data-id="${escapeHtml(o.id)}" data-status="Entregado">🤝 Entregado</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function cargarCierreCaja() {
+  const dateVal = document.getElementById('closingDate').value || todayStr();
+  const container = document.getElementById('closingSummary');
+  container.innerHTML = '<small class="muted-text">Calculando cierre...</small>';
+
+  const cleanUrl = SCRIPT_URL.trim();
+  let report = null;
+
+  if (cleanUrl) {
+    try {
+      const sep = cleanUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${cleanUrl}${sep}action=getClosing&date=${encodeURIComponent(dateVal)}&_t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data && typeof data.tickets === 'number') report = data;
+    } catch (e) {
+      console.error('Error en cierre remoto:', e);
+    }
+  }
+
+  if (!report) report = buildLocalClosing(dateVal);
+  lastClosingReport = report;
+  renderClosing(report);
+}
+
+function buildLocalClosing(dateVal) {
+  const filtered = orders.filter(o => !o.fecha || o.fecha === dateVal);
+  const byPayment = {};
+  const byProduct = {};
+  let totalUsd = 0;
+  let totalBs = 0;
+
+  filtered.forEach(o => {
+    const usd = Number(o.totalUsd || 0);
+    const bs = Number(o.totalBs || 0);
+    const pago = o.pago || 'Sin especificar';
+    totalUsd += usd;
+    totalBs += bs;
+
+    if (!byPayment[pago]) byPayment[pago] = { metodo: pago, count: 0, usd: 0, bs: 0 };
+    byPayment[pago].count++;
+    byPayment[pago].usd += usd;
+    byPayment[pago].bs += bs;
+
+    (o.items || []).forEach(i => {
+      const nombre = i.nombre || 'Producto';
+      const qty = Number(i.qty || 0);
+      if (!byProduct[nombre]) byProduct[nombre] = { nombre, qty: 0, usd: 0 };
+      byProduct[nombre].qty += qty;
+      byProduct[nombre].usd += qty * Number(i.precio || 0);
+    });
+  });
+
+  return {
+    date: dateVal,
+    tickets: filtered.length,
+    totalUsd: Number(totalUsd.toFixed(2)),
+    totalBs: Number(totalBs.toFixed(2)),
+    payments: Object.values(byPayment).sort((a, b) => b.usd - a.usd),
+    topProducts: Object.values(byProduct).sort((a, b) => b.qty - a.qty)
+  };
+}
+
+function renderClosing(r) {
+  const container = document.getElementById('closingSummary');
+  const gastoUsd = parseFloat(document.getElementById('gastoUsd').value) || 0;
+  const gastoBs = parseFloat(document.getElementById('gastoBs').value) || 0;
+  const netoUsd = Number(r.totalUsd || 0) - gastoUsd;
+  const netoBs = Number(r.totalBs || 0) - gastoBs;
+
+  const payRows = (r.payments || []).map(p =>
+    `<tr>
+      <td>${escapeHtml(p.metodo)}</td>
+      <td style="text-align:center;">${p.count}</td>
+      <td style="text-align:right;">$${Number(p.usd).toFixed(2)}</td>
+      <td style="text-align:right;">Bs ${Number(p.bs).toFixed(2)}</td>
+    </tr>`
+  ).join('') || '<tr><td colspan="4" style="color:var(--muted); text-align:center;">Sin ventas registradas</td></tr>';
+
+  const prodRows = (r.topProducts || []).map(p =>
+    `<li><strong>${p.qty}x</strong> ${escapeHtml(p.nombre)} — $${Number(p.usd).toFixed(2)}</li>`
+  ).join('') || '<li style="color:var(--muted);">Sin productos vendidos</li>';
+
+  container.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <small>Tickets</small>
+        <div>${r.tickets}</div>
+      </div>
+      <div class="kpi-card">
+        <small>Neto USD</small>
+        <div style="color:var(--ready);">$${netoUsd.toFixed(2)}</div>
+      </div>
+      <div class="kpi-card">
+        <small>Neto Bs</small>
+        <div>${netoBs.toFixed(2)}</div>
+      </div>
+    </div>
+
+    <h4 style="margin:0 0 6px;">Por método de pago</h4>
+    <table class="closing-table">
+      <thead>
+        <tr>
+          <th style="text-align:left;">Método</th>
+          <th>Ord.</th>
+          <th style="text-align:right;">USD</th>
+          <th style="text-align:right;">Bs</th>
+        </tr>
+      </thead>
+      <tbody>${payRows}</tbody>
+    </table>
+
+    <h4 style="margin:0 0 6px;">Productos más vendidos</h4>
+    <ul style="margin:0; padding-left:18px; font-size:14px;">${prodRows}</ul>
+  `;
+
+  const lines = [
+    `CIERRE FRESKY-BURGUER (${r.date})`,
+    `Tickets: ${r.tickets}`,
+    `Ventas: $${Number(r.totalUsd).toFixed(2)} | Bs ${Number(r.totalBs).toFixed(2)}`,
+    `Gastos/Vueltos: $${gastoUsd.toFixed(2)} | Bs ${gastoBs.toFixed(2)}`,
+    `Neto en caja: $${netoUsd.toFixed(2)} | Bs ${netoBs.toFixed(2)}`,
+    'Métodos de pago:',
+    ...(r.payments || []).map(p => `- ${p.metodo}: ${p.count} ord. ($${Number(p.usd).toFixed(2)} | Bs ${Number(p.bs).toFixed(2)})`),
+    'Top productos:',
+    ...(r.topProducts || []).map(p => `- ${p.qty}x ${p.nombre} ($${Number(p.usd).toFixed(2)})`)
+  ];
+  lastClosingText = lines.join('\n');
+}
+
+async function copiarResumenCierre() {
+  if (!lastClosingText) return alert('Primero calcula el cierre.');
+  try {
+    await navigator.clipboard.writeText(lastClosingText);
+    alert('✅ Resumen copiado al portapapeles.');
+  } catch (_) {
+    alert(lastClosingText);
+  }
+}
+
+function switchTab(tab, btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('viewCaja').classList.toggle('hidden', tab !== 'caja');
+  document.getElementById('viewCocina').classList.toggle('hidden', tab !== 'cocina');
+  document.getElementById('viewCierre').classList.toggle('hidden', tab !== 'cierre');
+  if (tab === 'cierre') cargarCierreCaja();
+}
+
+init();
