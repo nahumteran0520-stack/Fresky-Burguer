@@ -36,7 +36,16 @@
   <!-- CAJA -->
   <section id="viewCaja">
     <div class="grid-menu" id="menuGrid"></div>
-    <div class="status-note" id="rateStatus">Cargando tasa BCV...</div>
+    <div class="kitchen-bar" style="margin-top:8px;">
+      <div class="status-note" id="rateStatus" style="margin:0;">Cargando tasa BCV...</div>
+      <div class="kitchen-actions">
+        <button type="button" id="btnConnectPrinter" class="btn-outline btn-sm">🖨️ Conectar Térmica</button>
+        <label class="status-note" style="display:flex;align-items:center;gap:4px;margin:0;cursor:pointer;">
+          <input type="checkbox" id="chkAutoPrint" checked style="width:auto;margin:0;" />
+          Auto-ticket
+        </label>
+      </div>
+    </div>
 
     <div class="panel">
       <h3>🛒 Pedido actual</h3>
