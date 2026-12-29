@@ -1,4 +1,3 @@
-JavaScript
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
 
 const DEFAULT_MENU = [
