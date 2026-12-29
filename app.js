@@ -325,7 +325,28 @@ function toggleSound() {
   btn.textContent = soundEnabled ? '🔔 Sonido ON' : '🔕 Sonido OFF';
 
   if (soundEnabled) {
-    playAlertSound();
+    try {
+      const audio = ensureAlertAudio();
+      if (audio) {
+        audio.muted = true;
+        const p = audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.muted = false;
+          }).catch(() => {
+            audio.muted = false;
+          });
+        } else {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.muted = false;
+        }
+      }
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    } catch (_) {}
   } else if (alertAudio) {
     if (alertStopTimer) {
       clearTimeout(alertStopTimer);
@@ -333,6 +354,7 @@ function toggleSound() {
     }
     alertAudio.pause();
     alertAudio.currentTime = 0;
+    alertAudio.muted = false;
   }
 }
 
