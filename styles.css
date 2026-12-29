@@ -378,7 +378,15 @@ select {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+.order-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .ticket-badge {
@@ -463,6 +471,15 @@ select {
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* Impresora térmica en Caja */
+.print-btn {
+  white-space: nowrap;
+}
+
+#btnConnectPrinter {
+  white-space: nowrap;
 }
 
 /* Cierre */
