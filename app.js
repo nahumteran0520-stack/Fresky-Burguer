@@ -1,18 +1,20 @@
+JavaScript
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
 
 const DEFAULT_MENU = [
-  { id: '1', nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00 },
-  { id: '2', nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50 },
-  { id: '3', nombre: 'Hamburguesa Res', categoria: 'Hamburguesas', precio: 5.00 },
-  { id: '4', nombre: 'Pepito Mixto', categoria: 'Pepitos', precio: 7.00 },
-  { id: '5', nombre: 'Refresco Lata', categoria: 'Bebidas', precio: 1.50 }
+  { id: '1', nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00, moneda: 'USD' },
+  { id: '2', nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50, moneda: 'USD' },
+  { id: '3', nombre: 'Hamburguesa Res', categoria: 'Hamburguesas', precio: 5.00, moneda: 'USD' },
+  { id: '4', nombre: 'Pepito Mixto', categoria: 'Pepitos', precio: 7.00, moneda: 'USD' },
+  { id: '5', nombre: 'Refresco Lata', categoria: 'Bebidas', precio: 1.50, moneda: 'USD' }
 ];
 
 const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
 
 let editingCartIdx = null;
 let modalSelectedMods = [];
-let menu = [...DEFAULT_MENU];
+let rawMenu = [...DEFAULT_MENU];
+let menu = [];
 let cart = [];
 let orders = [];
 let knownOrderIds = new Set();
@@ -171,6 +173,70 @@ async function printOrderThermal(order, { promptIfDisconnected = false } = {}) {
   return true;
 }
 
+function getCurrentRate() {
+  return parseFloat(document.getElementById('tasaInput')?.value) || 0;
+}
+
+function normalizeMenuItems(items) {
+  const tasa = getCurrentRate();
+  return (items || []).map(p => {
+    const rawMoneda = String(p.moneda ?? p.currency ?? '').trim().toUpperCase();
+    const precioBase = Number(p.precioBase ?? p.precio ?? 0);
+    const moneda = (rawMoneda === 'BS' || rawMoneda === 'VES' || (!rawMoneda && precioBase >= 200))
+      ? 'BS'
+      : 'USD';
+    const precioUsd = moneda === 'BS'
+      ? (tasa > 0 ? precioBase / tasa : 0)
+      : precioBase;
+
+    return {
+      ...p,
+      moneda,
+      precioBase,
+      precio: Number(precioUsd.toFixed(4))
+    };
+  });
+}
+
+function applyMenuData(items) {
+  rawMenu = Array.isArray(items) && items.length ? items : [...DEFAULT_MENU];
+  menu = normalizeMenuItems(rawMenu);
+  renderMenu();
+}
+
+function computeCartTotals(items = cart, tasa = getCurrentRate()) {
+  let totalUsd = 0;
+  let totalBs = 0;
+
+  const detailed = (items || []).map(item => {
+    const qty = Number(item.qty || 0);
+    const moneda = item.moneda === 'BS' ? 'BS' : 'USD';
+    const precioBase = Number(item.precioBase ?? item.precio ?? 0);
+    const itemUsd = moneda === 'BS'
+      ? (tasa > 0 ? (precioBase / tasa) * qty : 0)
+      : Number(item.precio || 0) * qty;
+    const itemBs = moneda === 'BS'
+      ? precioBase * qty
+      : Number(item.precio || 0) * tasa * qty;
+
+    totalUsd += itemUsd;
+    totalBs += itemBs;
+
+    return {
+      ...item,
+      itemUsd,
+      itemBs,
+      isBs: moneda === 'BS'
+    };
+  });
+
+  return {
+    detailed,
+    totalUsd: Number(totalUsd.toFixed(2)),
+    totalBs: Number(totalBs.toFixed(2))
+  };
+}
+
 function todayStr() {
   const now = new Date();
   const y = now.getFullYear();
@@ -228,7 +294,7 @@ function init() {
 
   bindEvents();
   updatePrinterButton();
-  renderMenu();
+  applyMenuData(DEFAULT_MENU);
   renderCart();
   renderOrders();
   if (!isKiosk) obtenerTasaBCV();
@@ -272,7 +338,11 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab, btn));
   });
 
-  document.getElementById('tasaInput').addEventListener('input', renderCart);
+  document.getElementById('tasaInput').addEventListener('input', () => {
+    menu = normalizeMenuItems(rawMenu);
+    renderMenu();
+    renderCart();
+  });
   document.getElementById('btnRefreshRate').addEventListener('click', obtenerTasaBCV);
   document.getElementById('btnConnectPrinter').addEventListener('click', async () => {
     try {
@@ -384,6 +454,8 @@ async function obtenerTasaBCV() {
         input.value = rate.toFixed(2);
         localStorage.setItem('bcv_rate', String(rate));
         statusEl.textContent = `Tasa BCV actualizada: ${rate.toFixed(2)} Bs/USD`;
+        menu = normalizeMenuItems(rawMenu);
+        renderMenu();
         renderCart();
         return;
       }
@@ -393,14 +465,25 @@ async function obtenerTasaBCV() {
 }
 
 function renderMenu() {
+  const tasa = getCurrentRate();
   const el = document.getElementById('menuGrid');
-  el.innerHTML = menu.map(p => `
-    <div class="prod-card" data-id="${escapeHtml(p.id)}">
-      <div class="prod-cat">${escapeHtml(p.categoria)}</div>
-      <div class="prod-name">${escapeHtml(p.nombre)}</div>
-      <div class="prod-price">$${Number(p.precio || 0).toFixed(2)}</div>
-    </div>
-  `).join('');
+  el.innerHTML = menu.map(p => {
+    const isBs = p.moneda === 'BS';
+    const mainPrice = isBs
+      ? `Bs ${Number(p.precioBase || 0).toFixed(2)}`
+      : `$${Number(p.precio || 0).toFixed(2)}`;
+    const subPrice = isBs && tasa > 0
+      ? `<small class="muted-text" style="display:block;font-size:11px;">$${Number(p.precio || 0).toFixed(2)}</small>`
+      : '';
+    return `
+      <div class="prod-card" data-id="${escapeHtml(p.id)}">
+        <div class="prod-cat">${escapeHtml(p.categoria)}</div>
+        <div class="prod-name">${escapeHtml(p.nombre)}</div>
+        <div class="prod-price">${mainPrice}</div>
+        ${subPrice}
+      </div>
+    `;
+  }).join('');
 }
 
 function addToCartDirect(id) {
@@ -413,6 +496,8 @@ function addToCartDirect(id) {
       id: p.id,
       nombre: p.nombre,
       precio: Number(p.precio || 0),
+      moneda: p.moneda || 'USD',
+      precioBase: Number(p.precioBase ?? p.precio ?? 0),
       qty: 1,
       nota: ''
     });
@@ -481,16 +566,20 @@ function changeQty(idx, delta) {
 
 function renderCart() {
   const list = document.getElementById('cartList');
-  const tasa = parseFloat(document.getElementById('tasaInput').value) || 0;
+  const tasa = getCurrentRate();
   if (cart.length === 0) {
     list.innerHTML = '<small class="muted-text">Toca un producto del menú para agregarlo.</small>';
     document.getElementById('totalUsd').textContent = '$0.00';
     document.getElementById('totalBs').textContent = '0.00';
     return;
   }
-  let total = 0;
-  list.innerHTML = cart.map((item, i) => {
-    total += item.precio * item.qty;
+
+  const { detailed, totalUsd, totalBs } = computeCartTotals(cart, tasa);
+
+  list.innerHTML = detailed.map((item, i) => {
+    const labelPrice = item.isBs
+      ? `Bs ${(Number(item.precioBase || 0) * item.qty).toFixed(2)}`
+      : `$${item.itemUsd.toFixed(2)}`;
     return `
       <div class="cart-item">
         <div>
@@ -498,7 +587,7 @@ function renderCart() {
           ${item.nota ? `<small>Nota: ${escapeHtml(item.nota)}</small>` : ''}
         </div>
         <div class="cart-controls">
-          <span>$${(item.precio * item.qty).toFixed(2)}</span>
+          <span>${labelPrice}</span>
           <button type="button" class="note-btn" data-idx="${i}">📝 Notas</button>
           <button type="button" class="qty-btn" data-idx="${i}" data-delta="-1">-</button>
           <button type="button" class="qty-btn" data-idx="${i}" data-delta="1">+</button>
@@ -506,8 +595,9 @@ function renderCart() {
       </div>
     `;
   }).join('');
-  document.getElementById('totalUsd').textContent = '$' + total.toFixed(2);
-  document.getElementById('totalBs').textContent = (total * tasa).toFixed(2);
+
+  document.getElementById('totalUsd').textContent = '$' + totalUsd.toFixed(2);
+  document.getElementById('totalBs').textContent = totalBs.toFixed(2);
 }
 
 async function enviarPedido() {
@@ -515,9 +605,8 @@ async function enviarPedido() {
   const cliente = document.getElementById('clienteInput').value.trim();
   if (!cliente) return alert('Escribe el nombre, mesa o seña del cliente.');
 
-  const tasa = parseFloat(document.getElementById('tasaInput').value) || 0;
-  const totalUsd = cart.reduce((s, i) => s + i.precio * i.qty, 0);
-  const totalBs = +(totalUsd * tasa).toFixed(2);
+  const tasa = getCurrentRate();
+  const { totalUsd, totalBs } = computeCartTotals(cart, tasa);
   const pago = document.getElementById('pagoSelect').value;
   const itemsSnapshot = JSON.parse(JSON.stringify(cart));
   const autoPrint = Boolean(document.getElementById('chkAutoPrint')?.checked);
@@ -588,8 +677,7 @@ async function cargarDatosIniciales(url) {
     const res = await fetch(`${url}${sep}action=getAll&_t=${Date.now()}`, { cache: 'no-store' });
     const data = await res.json();
     if (Array.isArray(data.menu) && data.menu.length) {
-      menu = data.menu;
-      renderMenu();
+      applyMenuData(data.menu);
     }
     applyOrdersList(data.orders);
   } catch (e) {
