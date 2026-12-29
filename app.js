@@ -23,6 +23,10 @@ let localTicketCounter = 1;
 let lastClosingReport = null;
 let lastClosingText = '';
 
+// Impresora térmica Bluetooth (Web Bluetooth / ESC-POS)
+let printerDevice = null;
+let printerCharacteristic = null;
+
 // Rendimiento y sincronización en tiempo real
 let isFetchingOrders = false;
 let lastOrdersSignature = '';
@@ -44,6 +48,127 @@ function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, m => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[m]));
+}
+
+function toAsciiThermal(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E\n]/g, ' ');
+}
+
+function updatePrinterButton() {
+  const btn = document.getElementById('btnConnectPrinter');
+  if (!btn) return;
+  if (printerCharacteristic && printerDevice?.gatt?.connected) {
+    btn.textContent = `🖨️ ${printerDevice.name || 'Térmica OK'}`;
+  } else {
+    btn.textContent = '🖨️ Conectar Térmica';
+  }
+}
+
+function encodeEscPosTicket(order) {
+  const encoder = new TextEncoder();
+  const ESC = 0x1b;
+  const GS = 0x1d;
+  const chunks = [];
+
+  const pushText = txt => chunks.push(encoder.encode(toAsciiThermal(txt)));
+
+  // Inicializar + centrar + negrita
+  chunks.push(new Uint8Array([ESC, 0x40]));
+  chunks.push(new Uint8Array([ESC, 0x61, 0x01]));
+  chunks.push(new Uint8Array([ESC, 0x45, 0x01]));
+  pushText('FRESKY-BURGER\n');
+  chunks.push(new Uint8Array([ESC, 0x45, 0x00]));
+  pushText(`TICKET ${order.ticket || '#--'}\n`);
+  pushText('--------------------------------\n');
+
+  // Izquierda
+  chunks.push(new Uint8Array([ESC, 0x61, 0x00]));
+  pushText(`Cliente: ${order.cliente || '-'}\n`);
+  pushText(`Hora: ${order.hora || '-'} | ${order.pago || '-'}\n`);
+  pushText('--------------------------------\n');
+
+  for (const item of order.items || []) {
+    pushText(`${item.qty}x ${item.nombre}\n`);
+    if (item.nota) {
+      pushText(`   * ${item.nota}\n`);
+    }
+  }
+
+  pushText('--------------------------------\n');
+  pushText(`TOTAL: $${Number(order.totalUsd || 0).toFixed(2)}\n`);
+  pushText(`Bs: ${Number(order.totalBs || 0).toFixed(2)}\n\n\n`);
+  chunks.push(new Uint8Array([GS, 0x56, 0x41, 0x03]));
+
+  const totalLen = chunks.reduce((sum, arr) => sum + arr.length, 0);
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const arr of chunks) {
+    out.set(arr, offset);
+    offset += arr.length;
+  }
+  return out;
+}
+
+async function connectThermalPrinter() {
+  if (!navigator.bluetooth) {
+    alert('Este navegador no soporta Web Bluetooth. Usa Chrome en Android con HTTPS.');
+    return;
+  }
+
+  const device = await navigator.bluetooth.requestDevice({
+    acceptAllDevices: true,
+    optionalServices: [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+    ]
+  });
+
+  device.addEventListener('gattserverdisconnected', () => {
+    printerCharacteristic = null;
+    updatePrinterButton();
+  });
+
+  const server = await device.gatt.connect();
+  const services = await server.getPrimaryServices();
+  let writable = null;
+
+  for (const service of services) {
+    const chars = await service.getCharacteristics();
+    writable = chars.find(c => c.properties.write || c.properties.writeWithoutResponse);
+    if (writable) break;
+  }
+
+  if (!writable) {
+    throw new Error('No se encontró característica de escritura BLE en la impresora.');
+  }
+
+  printerDevice = device;
+  printerCharacteristic = writable;
+  updatePrinterButton();
+}
+
+async function printOrderThermal(order, { promptIfDisconnected = false } = {}) {
+  if (!printerCharacteristic || !printerDevice?.gatt?.connected) {
+    if (!promptIfDisconnected) return false;
+    await connectThermalPrinter();
+  }
+
+  const payload = encodeEscPosTicket(order);
+  const chunkSize = 180;
+
+  for (let i = 0; i < payload.length; i += chunkSize) {
+    const chunk = payload.slice(i, i + chunkSize);
+    if (printerCharacteristic.properties.writeWithoutResponse) {
+      await printerCharacteristic.writeValueWithoutResponse(chunk);
+    } else {
+      await printerCharacteristic.writeValue(chunk);
+    }
+  }
+  return true;
 }
 
 function todayStr() {
@@ -87,7 +212,7 @@ function init() {
 
   if (isKiosk) {
     document.body.classList.add('kiosk-mode');
-    document.title = 'Kiosko Cocina - Fresky-Burguer';
+    document.title = 'Kiosko Cocina - Fresky-Burger';
     document.getElementById('viewCaja').classList.add('hidden');
     document.getElementById('viewCierre').classList.add('hidden');
     document.getElementById('viewCocina').classList.remove('hidden');
@@ -102,6 +227,7 @@ function init() {
   if (dateInput && !dateInput.value) dateInput.value = todayStr();
 
   bindEvents();
+  updatePrinterButton();
   renderMenu();
   renderCart();
   renderOrders();
@@ -148,6 +274,15 @@ function bindEvents() {
 
   document.getElementById('tasaInput').addEventListener('input', renderCart);
   document.getElementById('btnRefreshRate').addEventListener('click', obtenerTasaBCV);
+  document.getElementById('btnConnectPrinter').addEventListener('click', async () => {
+    try {
+      await connectThermalPrinter();
+      alert('✅ Impresora térmica conectada.');
+    } catch (err) {
+      updatePrinterButton();
+      alert('No se pudo conectar la impresora: ' + err.message);
+    }
+  });
   document.getElementById('btnEnviar').addEventListener('click', enviarPedido);
   document.getElementById('btnToggleSound').addEventListener('click', toggleSound);
   document.getElementById('btnReloadOrders').addEventListener('click', () => {
@@ -197,6 +332,16 @@ function bindEvents() {
   });
 
   document.getElementById('ordersList').addEventListener('click', e => {
+    const printBtn = e.target.closest('.print-btn');
+    if (printBtn) {
+      const ord = orders.find(o => String(o.id) === String(printBtn.dataset.id));
+      if (!ord) return;
+      printOrderThermal(ord, { promptIfDisconnected: true }).catch(err => {
+        alert('Error al imprimir ticket: ' + err.message);
+      });
+      return;
+    }
+
     const btn = e.target.closest('.action-btn');
     if (!btn) return;
     cambiarEstado(btn.dataset.id, btn.dataset.status);
@@ -374,6 +519,8 @@ async function enviarPedido() {
   const totalUsd = cart.reduce((s, i) => s + i.precio * i.qty, 0);
   const totalBs = +(totalUsd * tasa).toFixed(2);
   const pago = document.getElementById('pagoSelect').value;
+  const itemsSnapshot = JSON.parse(JSON.stringify(cart));
+  const autoPrint = Boolean(document.getElementById('chkAutoPrint')?.checked);
   const cleanUrl = SCRIPT_URL.trim();
 
   const btn = document.getElementById('btnEnviar');
@@ -381,29 +528,49 @@ async function enviarPedido() {
   btn.textContent = 'Guardando...';
 
   try {
+    let ticketLabel = '';
     if (cleanUrl) {
       const res = await fetch(cleanUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'createOrder', cliente, items: cart, totalUsd, totalBs, tasa, pago })
+        body: JSON.stringify({ action: 'createOrder', cliente, items: itemsSnapshot, totalUsd, totalBs, tasa, pago })
       });
       const data = await res.json();
-      alert(`✅ Pedido registrado: Ticket ${data.ticket || ''} (${cliente})`);
+      ticketLabel = data.ticket || '';
+      alert(`✅ Pedido registrado: Ticket ${ticketLabel} (${cliente})`);
       await cargarPedidos(cleanUrl);
       notifyOrdersUpdated();
     } else {
-      const ticket = '#' + String(localTicketCounter++).padStart(2, '0');
+      ticketLabel = '#' + String(localTicketCounter++).padStart(2, '0');
       orders.push({
-        id: 'ORD-' + Date.now(), ticket, cliente,
+        id: 'ORD-' + Date.now(), ticket: ticketLabel, cliente,
         fecha: todayStr(),
-        items: JSON.parse(JSON.stringify(cart)), totalUsd, totalBs, tasa, pago,
+        items: itemsSnapshot, totalUsd, totalBs, tasa, pago,
         hora: new Date().toLocaleTimeString(), estado: 'Pendiente'
       });
       localStorage.setItem('demo_orders', JSON.stringify(orders));
       applyOrdersList(orders);
       notifyOrdersUpdated();
-      alert(`✅ Pedido registrado (Local): Ticket ${ticket} (${cliente})`);
+      alert(`✅ Pedido registrado (Local): Ticket ${ticketLabel} (${cliente})`);
     }
+
+    if (autoPrint && printerCharacteristic && printerDevice?.gatt?.connected) {
+      try {
+        await printOrderThermal({
+          ticket: ticketLabel,
+          cliente,
+          hora: new Date().toLocaleTimeString(),
+          pago,
+          items: itemsSnapshot,
+          totalUsd,
+          totalBs
+        });
+      } catch (printErr) {
+        console.error('Error al auto-imprimir ticket:', printErr);
+        alert('Pedido guardado, pero falló la impresión térmica: ' + printErr.message);
+      }
+    }
+
     cart = [];
     document.getElementById('clienteInput').value = '';
     renderCart();
@@ -485,7 +652,10 @@ function renderOrders() {
           <span class="ticket-badge">${escapeHtml(o.ticket)}</span>
           <strong style="margin-left:8px; font-size:16px;">${escapeHtml(o.cliente)}</strong>
         </div>
-        <span class="status-badge ${escapeHtml(o.estado)}">${escapeHtml(o.estado)}</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="btn-outline btn-sm print-btn" data-id="${escapeHtml(o.id)}" title="Imprimir ticket térmico">🖨️ Ticket</button>
+          <span class="status-badge ${escapeHtml(o.estado)}">${escapeHtml(o.estado)}</span>
+        </div>
       </div>
       <small style="color:var(--muted);">🕒 ${escapeHtml(o.hora)} | ${escapeHtml(o.pago)} | $${Number(o.totalUsd || 0).toFixed(2)}</small>
       <ul class="order-items">
@@ -616,7 +786,7 @@ function renderClosing(r) {
   `;
 
   const lines = [
-    `CIERRE FRESKY-BURGUER (${r.date})`,
+    `CIERRE FRESKY-BURGER (${r.date})`,
     `Tickets: ${r.tickets}`,
     `Ventas: $${Number(r.totalUsd).toFixed(2)} | Bs ${Number(r.totalBs).toFixed(2)}`,
     `Gastos/Vueltos: $${gastoUsd.toFixed(2)} | Bs ${gastoBs.toFixed(2)}`,
