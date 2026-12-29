@@ -1,5 +1,9 @@
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyEOp45MLV8TX8EvBkwDJ0EW1nLhGESWqJeCxBj9GaMiqhGIwatLUYDew6NGbt2WhLXCw/exec";
 
+// Fragmento de canción / intro para alerta de pedido nuevo en kiosko
+const ALERT_AUDIO_SRC = "./assets/pedido-intro.mp3";
+const ALERT_MAX_SECONDS = 8; // 0 para reproducir el archivo completo
+
 const DEFAULT_MENU = [
   { id: '1', nombre: 'Perro Clásico', categoria: 'Perros', precio: 2.00, moneda: 'USD' },
   { id: '2', nombre: 'Perro Especial', categoria: 'Perros', precio: 3.50, moneda: 'USD' },
@@ -20,6 +24,8 @@ let knownOrderIds = new Set();
 let firstOrdersLoad = true;
 let soundEnabled = false;
 let audioCtx = null;
+let alertAudio = null;
+let alertStopTimer = null;
 let localTicketCounter = 1;
 let lastClosingReport = null;
 let lastClosingText = '';
@@ -244,8 +250,29 @@ function todayStr() {
   return `${y}-${m}-${d}`;
 }
 
-function playAlertSound() {
-  if (!soundEnabled) return;
+function ensureAlertAudio() {
+  if (!alertAudio && ALERT_AUDIO_SRC) {
+    alertAudio = new Audio(ALERT_AUDIO_SRC);
+    alertAudio.preload = 'auto';
+    alertAudio.volume = 0.85;
+  }
+  return alertAudio;
+}
+
+function scheduleAlertStop(audio) {
+  if (alertStopTimer) {
+    clearTimeout(alertStopTimer);
+    alertStopTimer = null;
+  }
+  if (ALERT_MAX_SECONDS > 0 && audio) {
+    alertStopTimer = setTimeout(() => {
+      audio.pause();
+      audio.currentTime = 0;
+    }, ALERT_MAX_SECONDS * 1000);
+  }
+}
+
+function playFallbackBeep() {
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -264,11 +291,49 @@ function playAlertSound() {
   } catch (_) {}
 }
 
+function playAlertSound() {
+  if (!soundEnabled) return;
+  try {
+    const audio = ensureAlertAudio();
+    if (!audio) {
+      playFallbackBeep();
+      return;
+    }
+    audio.pause();
+    audio.currentTime = 0;
+
+    const p = audio.play();
+    scheduleAlertStop(audio);
+
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        if (alertStopTimer) {
+          clearTimeout(alertStopTimer);
+          alertStopTimer = null;
+        }
+        playFallbackBeep();
+      });
+    }
+  } catch (_) {
+    playFallbackBeep();
+  }
+}
+
 function toggleSound() {
   soundEnabled = !soundEnabled;
   const btn = document.getElementById('btnToggleSound');
   btn.textContent = soundEnabled ? '🔔 Sonido ON' : '🔕 Sonido OFF';
-  if (soundEnabled) playAlertSound();
+
+  if (soundEnabled) {
+    playAlertSound();
+  } else if (alertAudio) {
+    if (alertStopTimer) {
+      clearTimeout(alertStopTimer);
+      alertStopTimer = null;
+    }
+    alertAudio.pause();
+    alertAudio.currentTime = 0;
+  }
 }
 
 function init() {
