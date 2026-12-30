@@ -89,14 +89,13 @@ function encodeEscPosTicket(order) {
   pushText('FRESKY-BURGER\n');
   chunks.push(new Uint8Array([ESC, 0x45, 0x00]));
   pushText(`TICKET ${order.ticket || '#--'}\n`);
-  pushText('--------------------------------\n');
+ pushText('------------------------------------------------\n');
 
   // Izquierda
   chunks.push(new Uint8Array([ESC, 0x61, 0x00]));
   pushText(`Cliente: ${order.cliente || '-'}\n`);
   pushText(`Hora: ${order.hora || '-'} | ${order.pago || '-'}\n`);
-  pushText('--------------------------------\n');
-
+  pushText('------------------------------------------------\n');
   for (const item of order.items || []) {
     pushText(`${item.qty}x ${item.nombre}\n`);
     if (item.nota) {
@@ -104,7 +103,7 @@ function encodeEscPosTicket(order) {
     }
   }
 
-  pushText('--------------------------------\n');
+  pushText('------------------------------------------------\n');
   pushText(`TOTAL: $${Number(order.totalUsd || 0).toFixed(2)}\n`);
   pushText(`Bs: ${Number(order.totalBs || 0).toFixed(2)}\n\n\n`);
   chunks.push(new Uint8Array([GS, 0x56, 0x41, 0x03]));
