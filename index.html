@@ -56,7 +56,30 @@
         <span>Bs: <span id="totalBs">0.00</span></span>
       </div>
 
-      <input type="text" id="clienteInput" placeholder="Cliente / Mesa / Seña (ej: Carlos, Moto roja)" />
+      <div class="cliente-mesa-row" style="display: flex; gap: 8px; margin-bottom: 10px;">
+  <select id="mesaSelect" style="flex: 0 0 140px; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; background: #fff;">
+    <option value="">Mesa / Tipo...</option>
+    <option value="Mesa 1">Mesa 1</option>
+    <option value="Mesa 2">Mesa 2</option>
+    <option value="Mesa 3">Mesa 3</option>
+    <option value="Mesa 4">Mesa 4</option>
+    <option value="Mesa 5">Mesa 5</option>
+    <option value="Mesa 6">Mesa 6</option>
+    <option value="Mesa 7">Mesa 7</option>
+    <option value="Mesa 8">Mesa 8</option>
+    <option value="Mesa 9">Mesa 9</option>
+    <option value="Mesa 10">Mesa 10</option>
+    <option value="Para llevar">Para llevar</option>
+    <option value="Delivery">Delivery</option>
+  </select>
+
+  <input
+    type="text"
+    id="clienteInput"
+    placeholder="Nombre del cliente (ej: Carlos)"
+    style="flex: 1; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px;"
+  />
+</div>
       <select id="pagoSelect">
         <option value="Pago Móvil">Pago Móvil</option>
         <option value="Efectivo USD">Efectivo $</option>
