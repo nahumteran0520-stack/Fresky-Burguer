@@ -688,8 +688,17 @@ function renderCart() {
 
 async function enviarPedido() {
   if (cart.length === 0) return alert('Agrega al menos un producto.');
-  const cliente = document.getElementById('clienteInput').value.trim();
-  if (!cliente) return alert('Escribe el nombre, mesa o seña del cliente.');
+
+  const mesa = document.getElementById('mesaSelect')?.value || '';
+  const nombreCliente = document.getElementById('clienteInput').value.trim();
+
+  if (!mesa && !nombreCliente) {
+    return alert('Selecciona una mesa o escribe el nombre del cliente.');
+  }
+
+  const cliente = mesa && nombreCliente
+    ? `${mesa} - ${nombreCliente}`
+    : (mesa || nombreCliente);
 
   const tasa = getCurrentRate();
   const { totalUsd, totalBs } = computeCartTotals(cart, tasa);
@@ -748,6 +757,8 @@ async function enviarPedido() {
 
     cart = [];
     document.getElementById('clienteInput').value = '';
+    const mesaEl = document.getElementById('mesaSelect');
+    if (mesaEl) mesaEl.value = '';
     renderCart();
   } catch (err) {
     alert('Error al guardar el pedido: ' + err.message);
