@@ -14,6 +14,87 @@ const DEFAULT_MENU = [
 
 const MODS = ['Sin cebolla', 'Sin vegetales', 'Salsas aparte', 'Extra queso', 'Para llevar'];
 
+// Sabores desplegables para refrescos
+const SODA_FLAVORS = {
+  '2L': ['Coca Cola', 'Chinotto'],
+  '1.5L': ['Coca Cola', 'Pepsi', 'Uva', 'Naranja', 'Piña', '7 Up', 'Manzana'],
+  '350ML': ['Pepsi', 'Uva', 'Naranja', 'Piña', '7 Up', 'Manzana']
+};
+
+function getSodaFlavors(nombre) {
+  const n = String(nombre || '').toLowerCase();
+  if (!n.includes('refresco') && !n.includes('bebida')) return null;
+
+  if (n.includes('2 l') || n.includes('2l') || n.includes('2 litro')) {
+    return SODA_FLAVORS['2L'];
+  }
+  if (n.includes('1.5') || n.includes('1,5') || n.includes('litro y medio')) {
+    return SODA_FLAVORS['1.5L'];
+  }
+  if (n.includes('350')) {
+    return SODA_FLAVORS['350ML'];
+  }
+  return null;
+}
+
+function openFlavorPicker(p, flavors) {
+  const old = document.getElementById('flavorPickerOverlay');
+  if (old) old.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'flavorPickerOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;';
+
+  const optionsHtml = flavors
+    .map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`)
+    .join('');
+
+  overlay.innerHTML = `
+    <div style="background:#fff;color:#111;border-radius:14px;padding:18px;width:100%;max-width:340px;box-shadow:0 12px 30px rgba(0,0,0,0.35);">
+      <h3 style="margin:0 0 6px;font-size:18px;">${escapeHtml(p.nombre)}</h3>
+      <small style="color:#666;display:block;margin-bottom:12px;">Selecciona el sabor del refresco</small>
+      <select id="flavorSelectModal" style="width:100%;padding:10px;font-size:16px;border-radius:8px;border:1px solid #ccc;margin-bottom:16px;">
+        ${optionsHtml}
+      </select>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button type="button" id="btnCancelFlavor" style="padding:10px 14px;border:none;border-radius:8px;background:#e5e7eb;color:#111;font-weight:600;cursor:pointer;">Cancelar</button>
+        <button type="button" id="btnConfirmFlavor" style="padding:10px 16px;border:none;border-radius:8px;background:var(--primary, #dc2626);color:#fff;font-weight:700;cursor:pointer;">Agregar</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', e => {
+    if (e.target === overlay) close();
+  });
+  overlay.querySelector('#btnCancelFlavor').addEventListener('click', close);
+  overlay.querySelector('#btnConfirmFlavor').addEventListener('click', () => {
+    const sabor = overlay.querySelector('#flavorSelectModal').value;
+    pushItemToCart(p, sabor);
+    close();
+  });
+}
+
+function pushItemToCart(p, notaInicial = '') {
+  const existing = cart.find(c => String(c.id) === String(p.id) && (c.nota || '') === notaInicial);
+  if (existing) {
+    existing.qty++;
+  } else {
+    cart.push({
+      id: p.id,
+      nombre: p.nombre,
+      precio: Number(p.precio || 0),
+      moneda: p.moneda || 'USD',
+      precioBase: Number(p.precioBase ?? p.precio ?? 0),
+      qty: 1,
+      nota: notaInicial
+    });
+  }
+  renderCart();
+}
+
 let editingCartIdx = null;
 let modalSelectedMods = [];
 let rawMenu = [...DEFAULT_MENU];
@@ -89,7 +170,7 @@ function encodeEscPosTicket(order) {
   pushText('FRESKY-BURGER\n');
   chunks.push(new Uint8Array([ESC, 0x45, 0x00]));
   pushText(`TICKET ${order.ticket || '#--'}\n`);
- pushText('------------------------------------------------\n');
+  pushText('------------------------------------------------\n');
 
   // Izquierda
   chunks.push(new Uint8Array([ESC, 0x61, 0x00]));
@@ -574,20 +655,14 @@ function renderMenu() {
 function addToCartDirect(id) {
   const p = menu.find(x => String(x.id) === String(id));
   if (!p) return;
-  const existing = cart.find(c => String(c.id) === String(p.id) && !c.nota);
-  if (existing) existing.qty++;
-  else {
-    cart.push({
-      id: p.id,
-      nombre: p.nombre,
-      precio: Number(p.precio || 0),
-      moneda: p.moneda || 'USD',
-      precioBase: Number(p.precioBase ?? p.precio ?? 0),
-      qty: 1,
-      nota: ''
-    });
+
+  const flavors = getSodaFlavors(p.nombre);
+  if (flavors && flavors.length) {
+    openFlavorPicker(p, flavors);
+    return;
   }
-  renderCart();
+
+  pushItemToCart(p, '');
 }
 
 function openNoteEditor(idx) {
@@ -798,208 +873,4 @@ async function cargarPedidos(url) {
 }
 
 async function cambiarEstado(id, nuevoEstado) {
-  const cleanUrl = SCRIPT_URL.trim();
-  if (cleanUrl) {
-    try {
-      await fetch(cleanUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'updateStatus', id, estado: nuevoEstado })
-      });
-    } catch (e) {
-      console.error('Error actualizando estado:', e);
-    }
-  }
-  if (nuevoEstado === 'Entregado') orders = orders.filter(o => String(o.id) !== String(id));
-  else {
-    const ord = orders.find(o => String(o.id) === String(id));
-    if (ord) ord.estado = nuevoEstado;
-  }
-  if (!cleanUrl) localStorage.setItem('demo_orders', JSON.stringify(orders));
-  knownOrderIds = new Set(orders.map(o => String(o.id)));
-  lastOrdersSignature = JSON.stringify(orders.map(o => [o.id, o.estado, o.ticket, (o.items || []).length]));
-  renderOrders();
-  notifyOrdersUpdated();
-}
-
-function renderOrders() {
-  document.getElementById('badgeCount').textContent = orders.length;
-  const container = document.getElementById('ordersList');
-  if (orders.length === 0) {
-    container.innerHTML = '<div class="panel" style="text-align:center; color:var(--muted);">No hay pedidos pendientes 🎉</div>';
-    return;
-  }
-  container.innerHTML = orders.map(o => `
-    <div class="order-card ${escapeHtml(o.estado)}">
-      <div class="order-head">
-        <div>
-          <span class="ticket-badge">${escapeHtml(o.ticket)}</span>
-          <strong style="margin-left:8px; font-size:16px;">${escapeHtml(o.cliente)}</strong>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button type="button" class="btn-outline btn-sm print-btn" data-id="${escapeHtml(o.id)}" title="Imprimir ticket térmico">🖨️ Ticket</button>
-          <span class="status-badge ${escapeHtml(o.estado)}">${escapeHtml(o.estado)}</span>
-        </div>
-      </div>
-      <small style="color:var(--muted);">🕒 ${escapeHtml(o.hora)} | ${escapeHtml(o.pago)} | $${Number(o.totalUsd || 0).toFixed(2)}</small>
-      <ul class="order-items">
-        ${(o.items || []).map(i => `<li><strong>${escapeHtml(i.qty)}x ${escapeHtml(i.nombre)}</strong> ${i.nota ? `<em style="color:var(--primary);">(${escapeHtml(i.nota)})</em>` : ''}</li>`).join('')}
-      </ul>
-      <div class="order-actions">
-        ${o.estado === 'Pendiente' ? `<button type="button" class="action-btn btn-cook" data-id="${escapeHtml(o.id)}" data-status="En plancha">🍳 En plancha</button>` : ''}
-        ${o.estado !== 'Listo' ? `<button type="button" class="action-btn btn-ready" data-id="${escapeHtml(o.id)}" data-status="Listo">✅ Listo</button>` : ''}
-        <button type="button" class="action-btn btn-done" data-id="${escapeHtml(o.id)}" data-status="Entregado">🤝 Entregado</button>
-      </div>
-    </div>
-  `).join('');
-}
-
-async function cargarCierreCaja() {
-  const dateVal = document.getElementById('closingDate').value || todayStr();
-  const container = document.getElementById('closingSummary');
-  container.innerHTML = '<small class="muted-text">Calculando cierre...</small>';
-
-  const cleanUrl = SCRIPT_URL.trim();
-  let report = null;
-
-  if (cleanUrl) {
-    try {
-      const sep = cleanUrl.includes('?') ? '&' : '?';
-      const res = await fetch(`${cleanUrl}${sep}action=getClosing&date=${encodeURIComponent(dateVal)}&_t=${Date.now()}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (data && typeof data.tickets === 'number') report = data;
-    } catch (e) {
-      console.error('Error en cierre remoto:', e);
-    }
-  }
-
-  if (!report) report = buildLocalClosing(dateVal);
-  lastClosingReport = report;
-  renderClosing(report);
-}
-
-function buildLocalClosing(dateVal) {
-  const filtered = orders.filter(o => !o.fecha || o.fecha === dateVal);
-  const byPayment = {};
-  const byProduct = {};
-  let totalUsd = 0;
-  let totalBs = 0;
-
-  filtered.forEach(o => {
-    const usd = Number(o.totalUsd || 0);
-    const bs = Number(o.totalBs || 0);
-    const pago = o.pago || 'Sin especificar';
-    totalUsd += usd;
-    totalBs += bs;
-
-    if (!byPayment[pago]) byPayment[pago] = { metodo: pago, count: 0, usd: 0, bs: 0 };
-    byPayment[pago].count++;
-    byPayment[pago].usd += usd;
-    byPayment[pago].bs += bs;
-
-    (o.items || []).forEach(i => {
-      const nombre = i.nombre || 'Producto';
-      const qty = Number(i.qty || 0);
-      if (!byProduct[nombre]) byProduct[nombre] = { nombre, qty: 0, usd: 0 };
-      byProduct[nombre].qty += qty;
-      byProduct[nombre].usd += qty * Number(i.precio || 0);
-    });
-  });
-
-  return {
-    date: dateVal,
-    tickets: filtered.length,
-    totalUsd: Number(totalUsd.toFixed(2)),
-    totalBs: Number(totalBs.toFixed(2)),
-    payments: Object.values(byPayment).sort((a, b) => b.usd - a.usd),
-    topProducts: Object.values(byProduct).sort((a, b) => b.qty - a.qty)
-  };
-}
-
-function renderClosing(r) {
-  const container = document.getElementById('closingSummary');
-  const gastoUsd = parseFloat(document.getElementById('gastoUsd').value) || 0;
-  const gastoBs = parseFloat(document.getElementById('gastoBs').value) || 0;
-  const netoUsd = Number(r.totalUsd || 0) - gastoUsd;
-  const netoBs = Number(r.totalBs || 0) - gastoBs;
-
-  const payRows = (r.payments || []).map(p =>
-    `<tr>
-      <td>${escapeHtml(p.metodo)}</td>
-      <td style="text-align:center;">${p.count}</td>
-      <td style="text-align:right;">$${Number(p.usd).toFixed(2)}</td>
-      <td style="text-align:right;">Bs ${Number(p.bs).toFixed(2)}</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="4" style="color:var(--muted); text-align:center;">Sin ventas registradas</td></tr>';
-
-  const prodRows = (r.topProducts || []).map(p =>
-    `<li><strong>${p.qty}x</strong> ${escapeHtml(p.nombre)} — $${Number(p.usd).toFixed(2)}</li>`
-  ).join('') || '<li style="color:var(--muted);">Sin productos vendidos</li>';
-
-  container.innerHTML = `
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <small>Tickets</small>
-        <div>${r.tickets}</div>
-      </div>
-      <div class="kpi-card">
-        <small>Neto USD</small>
-        <div style="color:var(--ready);">$${netoUsd.toFixed(2)}</div>
-      </div>
-      <div class="kpi-card">
-        <small>Neto Bs</small>
-        <div>${netoBs.toFixed(2)}</div>
-      </div>
-    </div>
-
-    <h4 style="margin:0 0 6px;">Por método de pago</h4>
-    <table class="closing-table">
-      <thead>
-        <tr>
-          <th style="text-align:left;">Método</th>
-          <th>Ord.</th>
-          <th style="text-align:right;">USD</th>
-          <th style="text-align:right;">Bs</th>
-        </tr>
-      </thead>
-      <tbody>${payRows}</tbody>
-    </table>
-
-    <h4 style="margin:0 0 6px;">Productos más vendidos</h4>
-    <ul style="margin:0; padding-left:18px; font-size:14px;">${prodRows}</ul>
-  `;
-
-  const lines = [
-    `CIERRE FRESKY-BURGER (${r.date})`,
-    `Tickets: ${r.tickets}`,
-    `Ventas: $${Number(r.totalUsd).toFixed(2)} | Bs ${Number(r.totalBs).toFixed(2)}`,
-    `Gastos/Vueltos: $${gastoUsd.toFixed(2)} | Bs ${gastoBs.toFixed(2)}`,
-    `Neto en caja: $${netoUsd.toFixed(2)} | Bs ${netoBs.toFixed(2)}`,
-    'Métodos de pago:',
-    ...(r.payments || []).map(p => `- ${p.metodo}: ${p.count} ord. ($${Number(p.usd).toFixed(2)} | Bs ${Number(p.bs).toFixed(2)})`),
-    'Top productos:',
-    ...(r.topProducts || []).map(p => `- ${p.qty}x ${p.nombre} ($${Number(p.usd).toFixed(2)})`)
-  ];
-  lastClosingText = lines.join('\n');
-}
-
-async function copiarResumenCierre() {
-  if (!lastClosingText) return alert('Primero calcula el cierre.');
-  try {
-    await navigator.clipboard.writeText(lastClosingText);
-    alert('✅ Resumen copiado al portapapeles.');
-  } catch (_) {
-    alert(lastClosingText);
-  }
-}
-
-function switchTab(tab, btn) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  document.getElementById('viewCaja').classList.toggle('hidden', tab !== 'caja');
-  document.getElementById('viewCocina').classList.toggle('hidden', tab !== 'cocina');
-  document.getElementById('viewCierre').classList.toggle('hidden', tab !== 'cierre');
-  if (tab === 'cierre') cargarCierreCaja();
-}
-
-init();
+  const cleanUrl = SCRIPT_
